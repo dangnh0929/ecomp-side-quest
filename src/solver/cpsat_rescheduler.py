@@ -1,0 +1,574 @@
+"""Layer 2: Risk-Aware Two-Stage CP-SAT Production Rescheduler.
+
+Implements the exact mathematical model specified in ``docs/theory_v0.1.md``:
+  - Two-stage production flow (SF -> FG) with inter-stage transfer_lag
+  - Exact integer process yield scaling (100 * good <= yield_pct * start)
+  - Shared-BOM raw material & lagged semi-finished inventory conservation
+  - Daily line capacity with binary setup linking & changeover losses
+  - High-penalty soft ODM epsilon-fairness with non-negative slack variables (s_c >= 0)
+  - Schedule Stability (anti-nervousness) penalty relative to baseline schedule
+  - Rolling-horizon dynamic rescheduling at day t0 (freezing [0, t0 - 1])
+  - Generates 3 trade-off options: Option A, Option B, and Option C
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+from ortools.sat.python import cp_model
+
+
+ArrivalMode = Literal["planned", "p50", "p80", "p90"]
+
+
+@dataclass
+class ODMDataBundle:
+    """In-memory container for the 6 canonical ODM TV tables."""
+
+    items: pd.DataFrame
+    bom: pd.DataFrame
+    lines: pd.DataFrame
+    orders: pd.DataFrame
+    po_arrivals: pd.DataFrame
+    supplier_history: pd.DataFrame
+
+
+def load_odm_bundle(data_dir: str | Path = "data/odm_tv_v1") -> ODMDataBundle:
+    """Load the 6 canonical CSV files from ``data_dir``."""
+    base = Path(data_dir)
+    return ODMDataBundle(
+        items=pd.read_csv(base / "items.csv"),
+        bom=pd.read_csv(base / "bom.csv"),
+        lines=pd.read_csv(base / "lines.csv"),
+        orders=pd.read_csv(base / "orders.csv"),
+        po_arrivals=pd.read_csv(base / "po_arrivals.csv"),
+        supplier_history=pd.read_csv(base / "supplier_history.csv"),
+    )
+
+
+@dataclass(frozen=True)
+class ScenarioWeights:
+    """Hyperparameter profile defining a scheduling scenario."""
+
+    name: str
+    short_code: str
+    arrival_mode: ArrivalMode
+    w_short: int
+    vip_multiplier: float
+    w_unfill: int
+    w_fair: int
+    w_chg: int
+    w_stab: int
+    w_wip: int = 1
+
+
+SCENARIO_PRESETS: dict[str, ScenarioWeights] = {
+    "Option A": ScenarioWeights(
+        name="Option A (VIP-First & Risk-Averse)",
+        short_code="Option A",
+        arrival_mode="p90",
+        w_short=120,
+        vip_multiplier=2.2,
+        w_unfill=25,
+        w_fair=10,
+        w_chg=12,
+        w_stab=4,
+    ),
+    "Option B": ScenarioWeights(
+        name="Option B (Balanced & ODM-Fair)",
+        short_code="Option B",
+        arrival_mode="p80",
+        w_short=80,
+        vip_multiplier=1.0,
+        w_unfill=30,
+        w_fair=240,
+        w_chg=18,
+        w_stab=12,
+    ),
+    "Option C": ScenarioWeights(
+        name="Option C (Stability & Low-Changeover)",
+        short_code="Option C",
+        arrival_mode="p80",
+        w_short=60,
+        vip_multiplier=1.0,
+        w_unfill=25,
+        w_fair=90,
+        w_chg=70,
+        w_stab=50,
+    ),
+}
+
+
+@dataclass
+class ScheduleResult:
+    """Standardized output of CP-SAT or heuristic scheduling engines."""
+
+    scenario_name: str
+    short_code: str
+    status: str
+    arrival_mode: ArrivalMode
+    horizon_days: int
+    t0: int
+    schedule_df: pd.DataFrame
+    effective_po_df: pd.DataFrame
+    runtime_sec: float
+    fairness_slacks: dict[str, int] = field(default_factory=dict)
+    objective_value: float = 0.0
+
+
+def compute_effective_po_arrivals(
+    po_df: pd.DataFrame,
+    arrival_mode: ArrivalMode = "p80",
+    t0: int = 0,
+    disruption_delays: dict[str, int] | None = None,
+) -> pd.DataFrame:
+    """Compute risk-adjusted effective PO arrival days at rescheduling epoch t0."""
+    disruption_delays = disruption_delays or {}
+    df = po_df.copy()
+
+    delay_col_map = {
+        "planned": None,
+        "p50": "ceil_delay_p50",
+        "p80": "ceil_delay_p80",
+        "p90": "ceil_delay_p90",
+    }
+    delay_col = delay_col_map[arrival_mode]
+
+    eff_days: list[int] = []
+    applied_shocks: list[int] = []
+    quantile_offsets: list[int] = []
+
+    for row in df.itertuples(index=False):
+        planned_day = int(row.planned_arrival_day)
+        po_id = str(row.po_id)
+        shock = int(disruption_delays.get(po_id, 0))
+        q_offset = int(getattr(row, delay_col, 0)) if (delay_col and hasattr(row, delay_col)) else 0
+
+        if planned_day < t0 and shock == 0:
+            # Already received into ERP MM inventory prior to rescheduling day t0
+            eff_day = planned_day
+        else:
+            eff_day = max(t0, planned_day + q_offset + shock)
+
+        eff_days.append(eff_day)
+        applied_shocks.append(shock)
+        quantile_offsets.append(q_offset)
+
+    df["quantile_delay_days"] = quantile_offsets
+    df["shock_delay_days"] = applied_shocks
+    df["effective_arrival_day"] = eff_days
+    return df
+
+
+def build_item_disruption_map(
+    po_df: pd.DataFrame,
+    target_item_id: str,
+    extra_delay_days: int,
+    t0: int = 0,
+    first_unarrived_only: bool = False,
+) -> dict[str, int]:
+    """Create a PO delay dictionary targeting inbound POs of ``target_item_id`` at/after ``t0``."""
+    if extra_delay_days <= 0:
+        return {}
+    candidates = po_df[
+        (po_df["item_id"] == target_item_id) & (po_df["planned_arrival_day"] >= t0)
+    ].sort_values("planned_arrival_day")
+    if candidates.empty:
+        candidates = po_df[po_df["item_id"] == target_item_id].sort_values("planned_arrival_day")
+    if first_unarrived_only and not candidates.empty:
+        candidates = candidates.iloc[[0]]
+    return {str(po_id): int(extra_delay_days) for po_id in candidates["po_id"].tolist()}
+
+
+def _extract_baseline_lookup(
+    baseline_schedule_df: pd.DataFrame | None,
+) -> dict[tuple[str, str, int], int]:
+    """Convert a schedule DataFrame into a fast (item_id, line_id, day) -> start_qty lookup."""
+    if baseline_schedule_df is None or baseline_schedule_df.empty:
+        return {}
+    lookup: dict[tuple[str, str, int], int] = {}
+    for row in baseline_schedule_df.itertuples(index=False):
+        key = (str(row.item_id), str(row.line_id), int(row.day))
+        lookup[key] = lookup.get(key, 0) + int(row.start_qty)
+    return lookup
+
+
+def _is_frozen_window_material_feasible(
+    bundle: ODMDataBundle,
+    eff_po_df: pd.DataFrame,
+    base_lookup: dict[tuple[str, str, int], int],
+    t0: int,
+) -> bool:
+    """Verify whether locking [0, t0 - 1] verbatim satisfies updated pre-t0 material arrivals."""
+    if t0 <= 0 or not base_lookup:
+        return True
+
+    info = bundle.items.set_index("item_id")
+    typ = info["type"].to_dict()
+    oh = info["on_hand"].fillna(0).astype(int).to_dict()
+    yld = info["yield_pct"].fillna(100).astype(int).to_dict()
+    lag = info["transfer_lag"].fillna(0).astype(int).to_dict()
+    lines_by_stage = bundle.lines.groupby("stage")["line_id"].apply(list).to_dict()
+
+    def base_start(item_id: str, day: int) -> int:
+        return sum(base_lookup.get((item_id, lid, day), 0) for lid in lines_by_stage.get(typ[item_id], []))
+
+    def base_good(item_id: str, day: int) -> int:
+        return (yld[item_id] * base_start(item_id, day)) // 100
+
+    for child_id in bundle.bom["child_id"].unique():
+        parents = bundle.bom[bundle.bom["child_id"] == child_id]
+        for d in range(t0):
+            used = sum(
+                int(r.qty_per) * base_start(str(r.parent_id), tau)
+                for tau in range(d + 1)
+                for r in parents.itertuples(index=False)
+            )
+            arrived = int(
+                eff_po_df[
+                    (eff_po_df["item_id"] == child_id) & (eff_po_df["effective_arrival_day"] <= d)
+                ]["qty"].sum()
+            )
+            supply = oh.get(child_id, 0) + arrived
+            if typ[child_id] == "SF":
+                upto = d - lag.get(child_id, 0)
+                if upto >= 0:
+                    supply += sum(base_good(child_id, tau) for tau in range(upto + 1))
+            if used > supply:
+                return False
+    return True
+
+
+def solve_cpsat_schedule(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    weights: ScenarioWeights = SCENARIO_PRESETS["Option B"],
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    max_time_in_seconds: float = 12.0,
+    num_workers: int = 8,
+) -> ScheduleResult:
+    """Solve the Risk-Aware Two-Stage CP-SAT rescheduling problem."""
+    start_wall = time.perf_counter()
+
+    max_time_in_seconds = min(float(max_time_in_seconds), 15.0)
+    orders_df = bundle.orders
+    items_df = bundle.items
+    bom_df = bundle.bom
+    lines_df = bundle.lines
+    raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
+
+    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
+    H = max(H, int(orders_df["due_day"].max()) + 1)
+    days = range(H)
+
+    eff_po_df = compute_effective_po_arrivals(
+        po_df=raw_po_df,
+        arrival_mode=weights.arrival_mode,
+        t0=t0,
+        disruption_delays=disruption_delays,
+    )
+
+    info = items_df.set_index("item_id")
+    typ = info["type"].to_dict()
+    oh = info["on_hand"].fillna(0).astype(int).to_dict()
+    yld = info["yield_pct"].fillna(100).astype(int).to_dict()
+    lag = info["transfer_lag"].fillna(0).astype(int).to_dict()
+
+    cap = dict(zip(lines_df["line_id"], lines_df["capacity_per_day"].astype(int)))
+    chg_loss = dict(zip(lines_df["line_id"], lines_df["changeover_loss_units"].astype(int)))
+    line_stage = dict(zip(lines_df["line_id"], lines_df["stage"].astype(str)))
+
+    prod_items = [str(i) for i in info.index if typ[i] in ("SF", "FG")]
+    fg_items = [str(i) for i in info.index if typ[i] == "FG"]
+    all_lines = [str(l) for l in lines_df["line_id"].tolist()]
+
+    base_lookup = _extract_baseline_lookup(baseline_schedule_df)
+    strict_freeze = _is_frozen_window_material_feasible(bundle, eff_po_df, base_lookup, t0)
+
+    model = cp_model.CpModel()
+
+    # Decision variables x[i, l, d], y[i, l, d]
+    x: dict[tuple[str, str, int], cp_model.IntVar] = {}
+    y: dict[tuple[str, str, int], cp_model.IntVar] = {}
+
+    for i in prod_items:
+        for l in all_lines:
+            if line_stage[l] == typ[i]:
+                for d in days:
+                    x[i, l, d] = model.NewIntVar(0, cap[l], f"x_{i}_{l}_{d}")
+                    y[i, l, d] = model.NewBoolVar(f"y_{i}_{l}_{d}")
+                    # Tight binary setup linking: y = 1 <=> x >= 1
+                    model.Add(x[i, l, d] <= cap[l] * y[i, l, d])
+                    model.Add(x[i, l, d] >= y[i, l, d])
+
+    # (C1) Frozen execution window [0, t0 - 1]
+    frozen_shortfall_terms: list[cp_model.LinearExpr] = []
+    if t0 > 0 and base_lookup:
+        for (i, l, d), x_var in x.items():
+            if d < t0:
+                b_val = base_lookup.get((i, l, d), 0)
+                if strict_freeze:
+                    model.Add(x_var == b_val)
+                else:
+                    # Retroactive shock fallback: never exceed baseline and preserve maximum possible starts
+                    model.Add(x_var <= b_val)
+                    frozen_shortfall_terms.append(b_val - x_var)
+
+    def daily_starts(item_id: str, day: int) -> cp_model.LinearExpr:
+        return sum(x[item_id, l, day] for l in all_lines if (item_id, l, day) in x)
+
+    # (C2) Exact integer process yield loss: 100 * g[i, d] <= yield_pct[i] * starts(i, d)
+    g: dict[tuple[str, int], cp_model.IntVar] = {}
+    max_stage_cap = {
+        stage: int(lines_df[lines_df["stage"] == stage]["capacity_per_day"].sum())
+        for stage in ("SF", "FG")
+    }
+    for i in prod_items:
+        ub = max_stage_cap[typ[i]]
+        for d in days:
+            g[i, d] = model.NewIntVar(0, ub, f"g_{i}_{d}")
+            model.Add(100 * g[i, d] <= yld[i] * daily_starts(i, d))
+
+    # (C3) Daily line capacity & model changeover losses (intra-day + inter-day switches)
+    c_intra: dict[tuple[str, int], cp_model.IntVar] = {}
+    c_inter: dict[tuple[str, str, int], cp_model.IntVar] = {}
+
+    for l in all_lines:
+        compat_items = [i for i in prod_items if (i, l, 0) in x]
+        for d in days:
+            c_intra[l, d] = model.NewIntVar(0, max(0, len(compat_items) - 1), f"c_intra_{l}_{d}")
+            model.Add(c_intra[l, d] >= sum(y[i, l, d] for i in compat_items) - 1)
+            model.Add(
+                sum(x[i, l, d] for i in compat_items) + chg_loss[l] * c_intra[l, d] <= cap[l]
+            )
+            if d >= 1:
+                for i in compat_items:
+                    c_inter[i, l, d] = model.NewBoolVar(f"c_inter_{i}_{l}_{d}")
+                    model.Add(c_inter[i, l, d] >= y[i, l, d] - y[i, l, d - 1])
+
+    # Precompute exogenous supply Sup[k, d]
+    def exogenous_supply_upto(item_id: str, day: int) -> int:
+        po_qty = int(
+            eff_po_df[
+                (eff_po_df["item_id"] == item_id) & (eff_po_df["effective_arrival_day"] <= day)
+            ]["qty"].sum()
+        )
+        return oh.get(item_id, 0) + po_qty
+
+    def cum_good(item_id: str, upto_day: int) -> cp_model.LinearExpr | int:
+        if upto_day < 0:
+            return 0
+        clipped = min(upto_day, H - 1)
+        return sum(g[item_id, tau] for tau in range(clipped + 1))
+
+    # (C4) Shared-BOM raw material & lagged SF -> FG inventory conservation
+    for child_id in bom_df["child_id"].unique():
+        child_id = str(child_id)
+        parents = bom_df[bom_df["child_id"] == child_id]
+        for d in days:
+            cum_consumed = sum(
+                int(r.qty_per) * daily_starts(str(r.parent_id), tau)
+                for tau in range(d + 1)
+                for r in parents.itertuples(index=False)
+            )
+            sup = exogenous_supply_upto(child_id, d)
+            if typ[child_id] == "SF":
+                model.Add(cum_consumed <= sup + cum_good(child_id, d - lag[child_id]))
+            else:
+                model.Add(cum_consumed <= sup)
+
+    # (C5) EDF cumulative order fulfillment & total horizon demand cap
+    ot: dict[str, cp_model.IntVar] = {}
+    fill: dict[str, cp_model.IntVar] = {}
+    for r in orders_df.itertuples(index=False):
+        oid = str(r.order_id)
+        qty_o = int(r.qty)
+        ot[oid] = model.NewIntVar(0, qty_o, f"ot_{oid}")
+        fill[oid] = model.NewIntVar(0, qty_o, f"fill_{oid}")
+        model.Add(ot[oid] <= fill[oid])
+
+    for f in fg_items:
+        f_orders = orders_df[orders_df["fg_id"] == f]
+        if f_orders.empty:
+            for d in days:
+                model.Add(daily_starts(f, d) == 0)
+            continue
+
+        for due_cut in sorted(f_orders["due_day"].astype(int).unique()):
+            eligible_oids = [str(oid) for oid in f_orders[f_orders["due_day"] <= due_cut]["order_id"]]
+            model.Add(
+                sum(ot[oid] for oid in eligible_oids) <= oh.get(f, 0) + cum_good(f, due_cut)
+            )
+
+        all_f_oids = [str(oid) for oid in f_orders["order_id"]]
+        total_f_demand = int(f_orders["qty"].sum())
+        model.Add(sum(fill[oid] for oid in all_f_oids) <= oh.get(f, 0) + cum_good(f, H - 1))
+        # Cap total FG completions at total demand + minimal integer yield rounding margin
+        model.Add(oh.get(f, 0) + cum_good(f, H - 1) <= max(oh.get(f, 0), total_f_demand + 5))
+
+    # (C6) Soft ODM epsilon-fairness per customer tier (non-negative slack guarantees feasibility)
+    s_tier: dict[str, cp_model.IntVar] = {}
+    for tier, grp in orders_df.groupby("customer_tier"):
+        tier_str = str(tier)
+        alpha_c = float(grp["min_fill_rate"].iloc[0])
+        tier_demand = int(grp["qty"].sum())
+        min_required_units = int(math.ceil(alpha_c * tier_demand))
+        s_tier[tier_str] = model.NewIntVar(0, min_required_units, f"slack_fair_{tier_str}")
+        tier_oids = [str(oid) for oid in grp["order_id"]]
+        model.Add(sum(ot[oid] for oid in tier_oids) + s_tier[tier_str] >= min_required_units)
+
+    # (C7) Schedule Stability (anti-nervousness) penalty over active window [t0, H - 1]
+    delta_terms: list[cp_model.IntVar] = []
+    if base_lookup:
+        for (i, l, d), x_var in x.items():
+            if d >= t0:
+                b_val = base_lookup.get((i, l, d), 0)
+                dev = model.NewIntVar(0, cap[l], f"delta_{i}_{l}_{d}")
+                model.Add(dev >= x_var - b_val)
+                model.Add(dev >= b_val - x_var)
+                delta_terms.append(dev)
+
+    # Multi-objective weighted sum
+    shortage_expr_terms = []
+    unfill_expr_terms = []
+    for r in orders_df.itertuples(index=False):
+        oid = str(r.order_id)
+        qty_o = int(r.qty)
+        base_w = int(r.priority_weight)
+        tier_mult = weights.vip_multiplier if str(r.customer_tier) == "VIP" else 1.0
+        eff_w = int(round(weights.w_short * base_w * tier_mult))
+        shortage_expr_terms.append(eff_w * (qty_o - ot[oid]))
+        unfill_expr_terms.append(weights.w_unfill * base_w * (qty_o - fill[oid]))
+
+    fairness_expr = weights.w_fair * sum(s_tier.values())
+    changeover_expr = weights.w_chg * (
+        sum(chg_loss[l] * c_intra[l, d] for (l, d) in c_intra)
+        + 10 * sum(c_inter.values())
+    )
+    stability_expr = weights.w_stab * sum(delta_terms) if delta_terms else 0
+    wip_tiebreak_expr = weights.w_wip * sum(g.values())
+    frozen_guard_expr = 50000 * sum(frozen_shortfall_terms) if frozen_shortfall_terms else 0
+
+    model.Minimize(
+        sum(shortage_expr_terms)
+        + sum(unfill_expr_terms)
+        + fairness_expr
+        + changeover_expr
+        + stability_expr
+        + wip_tiebreak_expr
+        + frozen_guard_expr
+    )
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max_time_in_seconds
+    solver.parameters.relative_gap_limit = 0.005
+    solver.parameters.num_workers = num_workers
+    solver.parameters.random_seed = 2027
+
+    raw_status = solver.Solve(model)
+    elapsed = time.perf_counter() - start_wall
+
+    status_map = {
+        cp_model.OPTIMAL: "OPTIMAL",
+        cp_model.FEASIBLE: "FEASIBLE",
+        cp_model.INFEASIBLE: "INFEASIBLE",
+        cp_model.MODEL_INVALID: "MODEL_INVALID",
+        cp_model.UNKNOWN: "UNKNOWN",
+    }
+    status_str = status_map.get(raw_status, "UNKNOWN")
+
+    rows = []
+    if raw_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        for (i, l, d), x_var in x.items():
+            s_val = int(solver.Value(x_var))
+            if s_val > 0:
+                # Apportion good output proportionally across lines running item i on day d
+                tot_starts_id = sum(
+                    int(solver.Value(x[i, ll, d])) for ll in all_lines if (i, ll, d) in x
+                )
+                tot_good_id = int(solver.Value(g[i, d]))
+                line_good = (
+                    int(round(tot_good_id * s_val / tot_starts_id))
+                    if tot_starts_id > 0
+                    else 0
+                )
+                rows.append(
+                    {
+                        "day": d,
+                        "line_id": l,
+                        "stage": line_stage[l],
+                        "item_id": i,
+                        "start_qty": s_val,
+                        "good_qty": line_good,
+                    }
+                )
+
+        # Reconcile exact daily good_qty sum per (item_id, day) after proportional split
+        sched_df = pd.DataFrame(
+            rows, columns=["day", "line_id", "stage", "item_id", "start_qty", "good_qty"]
+        )
+        if not sched_df.empty:
+            sched_df = sched_df.sort_values(["day", "stage", "line_id", "item_id"]).reset_index(
+                drop=True
+            )
+            for (i, d), grp in sched_df.groupby(["item_id", "day"]):
+                exact_good = int(solver.Value(g[str(i), int(d)]))
+                diff = exact_good - int(grp["good_qty"].sum())
+                if diff != 0:
+                    first_idx = grp.index[0]
+                    sched_df.loc[first_idx, "good_qty"] += diff
+        slacks_out = {k: int(solver.Value(v)) for k, v in s_tier.items()}
+        obj_val = float(solver.ObjectiveValue())
+    else:
+        sched_df = pd.DataFrame(
+            columns=["day", "line_id", "stage", "item_id", "start_qty", "good_qty"]
+        )
+        slacks_out = {}
+        obj_val = float("nan")
+
+    return ScheduleResult(
+        scenario_name=weights.name,
+        short_code=weights.short_code,
+        status=status_str,
+        arrival_mode=weights.arrival_mode,
+        horizon_days=H,
+        t0=t0,
+        schedule_df=sched_df,
+        effective_po_df=eff_po_df,
+        runtime_sec=round(elapsed, 3),
+        fairness_slacks=slacks_out,
+        objective_value=obj_val,
+    )
+
+
+def solve_three_tradeoff_options(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    max_time_in_seconds: float = 10.0,
+) -> dict[str, ScheduleResult]:
+    """Generate Option A, Option B, and Option C trade-off schedules."""
+    results: dict[str, ScheduleResult] = {}
+    for key in ("Option A", "Option B", "Option C"):
+        results[key] = solve_cpsat_schedule(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            weights=SCENARIO_PRESETS[key],
+            t0=t0,
+            horizon_days=horizon_days,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=disruption_delays,
+            max_time_in_seconds=max_time_in_seconds,
+        )
+    return results

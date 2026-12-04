@@ -1,0 +1,5 @@
+# Keep directory tracked in Git while ignoring bulky external dataset downloads (see .gitignore).
+# Subdirectories expected when downloading external open datasets for Sprint 1:
+#   data/raw/dataco/         -> DataCo Smart Supply Chain (DOI: 10.17632/8gx2fvg2k6.5)
+#   data/raw/syndelay/       -> Cambridge SynDelay (https://github.com/lx249/syndelay)
+#   data/raw/adventureworks/ -> Microsoft AdventureWorks CSV extracts (MIT License)

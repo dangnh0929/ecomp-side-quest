@@ -1,0 +1,406 @@
+"""Three Benchmark Baselines for ODM TV Two-Stage Production Rescheduling.
+
+Maintains the 3 canonical baselines required by ``docs/PLANNING.md`` and ``AGENTS.md``:
+  1. FCFS (First-Come, First-Served Rule-Based Dispatching)
+  2. EDD / VIP-Priority Dispatching (Heuristic Shop-Floor Priority Rule)
+  3. Naive Deterministic CP-SAT (Point Forecast without Tail Risk Buffer or Fairness)
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Literal
+
+import pandas as pd
+
+from src.solver.cpsat_rescheduler import (
+    ArrivalMode,
+    ODMDataBundle,
+    ScenarioWeights,
+    ScheduleResult,
+    _extract_baseline_lookup,
+    _is_frozen_window_material_feasible,
+    compute_effective_po_arrivals,
+    solve_cpsat_schedule,
+)
+
+
+def _run_greedy_two_stage_dispatcher(
+    bundle: ODMDataBundle,
+    sorted_orders: pd.DataFrame,
+    scenario_name: str,
+    short_code: str,
+    po_predictions: pd.DataFrame | None = None,
+    arrival_mode: ArrivalMode = "p50",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+) -> ScheduleResult:
+    """Order-driven greedy two-stage shop-floor dispatcher preserving strict feasibility."""
+    start_wall = time.perf_counter()
+
+    items_df = bundle.items
+    bom_df = bundle.bom
+    lines_df = bundle.lines
+    orders_df = bundle.orders
+    raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
+
+    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
+    H = max(H, int(orders_df["due_day"].max()) + 1)
+
+    eff_po_df = compute_effective_po_arrivals(
+        po_df=raw_po_df,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        disruption_delays=disruption_delays,
+    )
+
+    info = items_df.set_index("item_id")
+    typ = info["type"].to_dict()
+    oh = info["on_hand"].fillna(0).astype(int).to_dict()
+    yld = info["yield_pct"].fillna(100).astype(int).to_dict()
+    lag = info["transfer_lag"].fillna(0).astype(int).to_dict()
+
+    cap = dict(zip(lines_df["line_id"], lines_df["capacity_per_day"].astype(int)))
+    chg_loss = dict(zip(lines_df["line_id"], lines_df["changeover_loss_units"].astype(int)))
+    line_stage = dict(zip(lines_df["line_id"], lines_df["stage"].astype(str)))
+
+    lines_by_stage = {
+        stage: [str(l) for l in lines_df[lines_df["stage"] == stage]["line_id"].tolist()]
+        for stage in ("SF", "FG")
+    }
+    prod_items = [str(i) for i in info.index if typ[i] in ("SF", "FG")]
+
+    bom_children: dict[str, list[tuple[str, int]]] = {}
+    bom_parents: dict[str, list[tuple[str, int]]] = {}
+    for r in bom_df.itertuples(index=False):
+        p_id, c_id, q_per = str(r.parent_id), str(r.child_id), int(r.qty_per)
+        bom_children.setdefault(p_id, []).append((c_id, q_per))
+        bom_parents.setdefault(c_id, []).append((p_id, q_per))
+
+    # Precompute exogenous supply matrix exo_sup[item_id][day]
+    exo_sup: dict[str, list[int]] = {}
+    for item_id in info.index:
+        k = str(item_id)
+        item_pos = eff_po_df[eff_po_df["item_id"] == k]
+        exo_sup[k] = [
+            oh.get(k, 0) + int(item_pos[item_pos["effective_arrival_day"] <= d]["qty"].sum())
+            for d in range(H)
+        ]
+
+    starts: dict[tuple[str, str, int], int] = {
+        (i, l, d): 0
+        for i in prod_items
+        for l in lines_by_stage[typ[i]]
+        for d in range(H)
+    }
+
+    # Preserve frozen window [0, t0 - 1] when feasible
+    base_lookup = _extract_baseline_lookup(baseline_schedule_df)
+    if t0 > 0 and base_lookup and _is_frozen_window_material_feasible(bundle, eff_po_df, base_lookup, t0):
+        for (i, l, d), val in base_lookup.items():
+            if d < t0 and (i, l, d) in starts:
+                starts[i, l, d] = int(val)
+
+    def daily_starts_of(item_id: str, day: int) -> int:
+        return sum(starts[item_id, l, day] for l in lines_by_stage[typ[item_id]])
+
+    def daily_good_of(item_id: str, day: int) -> int:
+        return (yld[item_id] * daily_starts_of(item_id, day)) // 100
+
+    def cum_avail_child(child_id: str, day: int) -> int:
+        sup = exo_sup[child_id][day]
+        if typ[child_id] == "SF":
+            upto = day - lag[child_id]
+            if upto >= 0:
+                sup += sum(daily_good_of(child_id, tau) for tau in range(upto + 1))
+        return sup
+
+    def cum_consumed_child(child_id: str, day: int) -> int:
+        return sum(
+            q_per * daily_starts_of(p_id, tau)
+            for tau in range(day + 1)
+            for (p_id, q_per) in bom_parents.get(child_id, [])
+        )
+
+    def max_line_add(item_id: str, line_id: str, day: int) -> int:
+        compat = [i for i in prod_items if typ[i] == line_stage[line_id]]
+        active = [i for i in compat if starts[i, line_id, day] > 0]
+        used = sum(starts[i, line_id, day] for i in compat)
+        if item_id in active:
+            intra_c = max(0, len(active) - 1)
+        else:
+            intra_c = len(active)  # 0 if empty, >=1 if adding another model
+        return max(0, cap[line_id] - used - chg_loss[line_id] * intra_c)
+
+    def max_mat_add(parent_id: str, day: int) -> int:
+        bound = 10**9
+        for child_id, q_per in bom_children.get(parent_id, []):
+            for tau in range(day, H):
+                slack = cum_avail_child(child_id, tau) - cum_consumed_child(child_id, tau)
+                bound = min(bound, max(0, slack // q_per))
+                if bound == 0:
+                    return 0
+        return bound
+
+    def schedule_item_by_cutoff(item_id: str, target_good_add: int, latest_day: int) -> int:
+        """Greedily schedule starts of ``item_id`` across [t0, latest_day] to yield ``target_good_add``."""
+        if target_good_add <= 0 or latest_day < t0:
+            return 0
+        achieved_good = 0
+        stage_lines = lines_by_stage[typ[item_id]]
+
+        for d in range(t0, min(latest_day, H - 1) + 1):
+            still_needed_good = target_good_add - achieved_good
+            if still_needed_good <= 0:
+                break
+            needed_starts = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+
+            # Prefer lines already set up for item_id on day d, then lines with most free capacity
+            ordered_lines = sorted(
+                stage_lines,
+                key=lambda l: (starts[item_id, l, d] > 0, max_line_add(item_id, l, d)),
+                reverse=True,
+            )
+            for l in ordered_lines:
+                if needed_starts <= 0:
+                    break
+                add_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
+                if add_cap > 0:
+                    before_good = daily_good_of(item_id, d)
+                    starts[item_id, l, d] += add_cap
+                    after_good = daily_good_of(item_id, d)
+                    achieved_good += after_good - before_good
+                    still_needed_good = target_good_add - achieved_good
+                    needed_starts = (
+                        int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+                        if still_needed_good > 0
+                        else 0
+                    )
+        return achieved_good
+
+    # Track unallocated FG inventory (on-hand + already produced good FG)
+    allocated_fg_by_item: dict[str, int] = {
+        str(i): 0 for i in prod_items if typ[i] == "FG"
+    }
+
+    for r in sorted_orders.itertuples(index=False):
+        f_id = str(r.fg_id)
+        qty_o = int(r.qty)
+        due_d = min(int(r.due_day), H - 1)
+
+        # Two passes: first try to complete on or before due_day, then late days up to H - 1
+        for cutoff_day in (due_d, H - 1):
+            curr_total_fg = oh.get(f_id, 0) + sum(daily_good_of(f_id, d) for d in range(cutoff_day + 1))
+            free_fg = max(0, curr_total_fg - allocated_fg_by_item[f_id])
+            use_existing = min(qty_o, free_fg)
+            allocated_fg_by_item[f_id] += use_existing
+            qty_o -= use_existing
+            if qty_o <= 0:
+                break
+
+            # Pre-stage required SF subassemblies before scheduling FG on days up to cutoff_day
+            fg_starts_est = int(math.ceil(100.0 * qty_o / yld[f_id]))
+            for child_id, q_per in bom_children.get(f_id, []):
+                if typ[child_id] == "SF":
+                    sf_cutoff = cutoff_day - lag[child_id]
+                    if sf_cutoff >= t0:
+                        sf_free = cum_avail_child(child_id, cutoff_day) - cum_consumed_child(
+                            child_id, H - 1
+                        )
+                        sf_short = max(0, q_per * fg_starts_est - max(0, sf_free))
+                        if sf_short > 0:
+                            schedule_item_by_cutoff(child_id, sf_short, sf_cutoff)
+
+            added_fg = schedule_item_by_cutoff(f_id, qty_o, cutoff_day)
+            allocated_fg_by_item[f_id] += min(qty_o, added_fg)
+            qty_o -= min(qty_o, added_fg)
+            if qty_o <= 0:
+                break
+
+    # Materialize schedule_df with exact integer yield reconciliation per (item_id, day)
+    rows = []
+    for i in prod_items:
+        for d in range(H):
+            tot_s = daily_starts_of(i, d)
+            if tot_s <= 0:
+                continue
+            tot_g = daily_good_of(i, d)
+            active_lines = [l for l in lines_by_stage[typ[i]] if starts[i, l, d] > 0]
+            rem_g = tot_g
+            for idx_l, l in enumerate(active_lines):
+                s_val = starts[i, l, d]
+                if idx_l == len(active_lines) - 1:
+                    g_val = rem_g
+                else:
+                    g_val = int(round(tot_g * s_val / tot_s))
+                    rem_g -= g_val
+                rows.append(
+                    {
+                        "day": d,
+                        "line_id": l,
+                        "stage": line_stage[l],
+                        "item_id": i,
+                        "start_qty": s_val,
+                        "good_qty": g_val,
+                    }
+                )
+
+    sched_df = pd.DataFrame(
+        rows, columns=["day", "line_id", "stage", "item_id", "start_qty", "good_qty"]
+    )
+    if not sched_df.empty:
+        sched_df = sched_df.sort_values(["day", "stage", "line_id", "item_id"]).reset_index(
+            drop=True
+        )
+
+    elapsed = time.perf_counter() - start_wall
+    return ScheduleResult(
+        scenario_name=scenario_name,
+        short_code=short_code,
+        status="HEURISTIC",
+        arrival_mode=arrival_mode,
+        horizon_days=H,
+        t0=t0,
+        schedule_df=sched_df,
+        effective_po_df=eff_po_df,
+        runtime_sec=round(elapsed, 3),
+    )
+
+
+def run_fcfs_baseline(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    arrival_mode: ArrivalMode = "p50",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+) -> ScheduleResult:
+    """Baseline 1: First-Come, First-Served (ascending order_id sequence)."""
+    sorted_orders = bundle.orders.sort_values("order_id", ascending=True).reset_index(drop=True)
+    return _run_greedy_two_stage_dispatcher(
+        bundle=bundle,
+        sorted_orders=sorted_orders,
+        scenario_name="Baseline 1: FCFS Dispatching",
+        short_code="FCFS",
+        po_predictions=po_predictions,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        horizon_days=horizon_days,
+        baseline_schedule_df=baseline_schedule_df,
+        disruption_delays=disruption_delays,
+    )
+
+
+def run_edd_vip_baseline(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    arrival_mode: ArrivalMode = "p50",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+) -> ScheduleResult:
+    """Baseline 2: EDD / VIP-Priority Heuristic Dispatching."""
+    tier_rank = {"VIP": 0, "STD": 1, "ECO": 2}
+    sorted_orders = bundle.orders.copy()
+    sorted_orders["_tier_rank"] = sorted_orders["customer_tier"].map(tier_rank).fillna(3)
+    sorted_orders = (
+        sorted_orders.sort_values(
+            by=["_tier_rank", "due_day", "priority_weight", "order_id"],
+            ascending=[True, True, False, True],
+        )
+        .drop(columns=["_tier_rank"])
+        .reset_index(drop=True)
+    )
+    return _run_greedy_two_stage_dispatcher(
+        bundle=bundle,
+        sorted_orders=sorted_orders,
+        scenario_name="Baseline 2: EDD / VIP-Priority",
+        short_code="EDD / VIP",
+        po_predictions=po_predictions,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        horizon_days=horizon_days,
+        baseline_schedule_df=baseline_schedule_df,
+        disruption_delays=disruption_delays,
+    )
+
+
+def run_naive_deterministic_cpsat(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    point_mode: Literal["planned", "p50"] = "planned",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    max_time_in_seconds: float = 10.0,
+) -> ScheduleResult:
+    """Baseline 3: Naive Deterministic CP-SAT (unbuffered point forecast, zero ODM fairness)."""
+    det_weights = ScenarioWeights(
+        name="Baseline 3: Naive Deterministic CP-SAT",
+        short_code="Deterministic CP-SAT",
+        arrival_mode=point_mode,
+        w_short=100,
+        vip_multiplier=1.0,
+        w_unfill=25,
+        w_fair=0,  # Ignores ODM inter-customer fairness protection
+        w_chg=10,
+        w_stab=0,  # Ignores anti-nervousness stability penalty
+    )
+    return solve_cpsat_schedule(
+        bundle=bundle,
+        po_predictions=po_predictions,
+        weights=det_weights,
+        t0=t0,
+        horizon_days=horizon_days,
+        baseline_schedule_df=baseline_schedule_df,
+        disruption_delays=disruption_delays,
+        max_time_in_seconds=max_time_in_seconds,
+    )
+
+
+def run_all_baselines(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    max_time_in_seconds: float = 10.0,
+) -> dict[str, ScheduleResult]:
+    """Execute all 3 benchmark baselines."""
+    return {
+        "FCFS": run_fcfs_baseline(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            arrival_mode="p50",
+            t0=t0,
+            horizon_days=horizon_days,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=disruption_delays,
+        ),
+        "EDD / VIP": run_edd_vip_baseline(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            arrival_mode="p50",
+            t0=t0,
+            horizon_days=horizon_days,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=disruption_delays,
+        ),
+        "Deterministic CP-SAT": run_naive_deterministic_cpsat(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            point_mode="planned",
+            t0=t0,
+            horizon_days=horizon_days,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=disruption_delays,
+            max_time_in_seconds=max_time_in_seconds,
+        ),
+    }

@@ -1,0 +1,6 @@
+line_id,stage,capacity_per_day,changeover_loss_units,daily_operating_cost
+SF_L1,SF,450,40,5200.0
+SF_L2,SF,380,35,4600.0
+FG_L1,FG,320,40,4800.0
+FG_L2,FG,280,35,4200.0
+FG_L3,FG,250,30,3800.0

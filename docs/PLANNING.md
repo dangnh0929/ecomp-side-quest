@@ -83,6 +83,8 @@ To ensure **100% license compliance**, **genuine ML training + combinatorial opt
 
 ```text
 Competition 1/
+├── README.md                      # Project overview, ERP-AI-APS architecture & quickstart guide
+├── requirements.txt               # Python package dependencies (.venv)
 ├── .agents/
 │   └── AGENTS.md                  # Workspace context, schema conventions, language & self-update rules
 ├── docs/
@@ -126,12 +128,12 @@ Competition 1/
 
 > **Hard Deliverable Target for Today (`2026-12-04`):** Complete the **Preliminary Theoretical Formulation (`docs/theory_v0.1.md`)** and an **End-to-End Working Demo Prototype (`MVP v0.1`)**, while initiating team eligibility verification.
 
-### Session 1: Preliminary Theory & Mathematical Formulation (`docs/theory_v0.1.md`)
-- [ ] **T1.1 — ERP Workflow & Rescheduling Horizon Definition:** Formalize the event-driven trigger from an inbound `ASN / PO Delay Alert` in the `MM` module to `AI-APS` dynamic rescheduling at current day $t_0$ (*frozen window* $[0, t_0 - 1]$, *rescheduling window* $[t_0, H]$).
-- [ ] **T1.2 — Layer 1 Mathematical Formulation (Quantile Delay Prediction):**
+### Session 1: Preliminary Theory & Mathematical Formulation (`docs/theory_v0.1.md`) — *Completed `2026-12-04`*
+- [x] **T1.1 — ERP Workflow & Rescheduling Horizon Definition:** *(Completed `2026-12-04`)* Formalize the event-driven trigger from an inbound `ASN / PO Delay Alert` in the `MM` module to `AI-APS` dynamic rescheduling at current day $t_0$ (*frozen window* $[0, t_0 - 1]$, *rescheduling window* $[t_0, H]$).
+- [x] **T1.2 — Layer 1 Mathematical Formulation (Quantile Delay Prediction):** *(Completed `2026-12-04`)*
   - Inputs: Supplier reliability history, shipping mode, route distance, port congestion index, and order quantity.
   - Pinball Loss ($\mathcal{L}_q$) minimization to estimate arrival delay quantiles $\hat{\Delta}_{p, q}$ for $q \in \{0.50, 0.80, 0.90\}$, yielding risk-adjusted effective PO availability days: $d^{\text{eff}}_{p, q} = d^{\text{plan}}_p + \lceil \hat{\Delta}_{p, q} \rceil$.
-- [ ] **T1.3 — Layer 2 Mathematical Formulation (Risk-Aware Two-Stage CP-SAT):**
+- [x] **T1.3 — Layer 2 Mathematical Formulation (Risk-Aware Two-Stage CP-SAT):** *(Completed `2026-12-04`)*
   - **Decision Variables:**
     - $x_{i, l, d} \in \mathbb{Z}_{\ge 0}$: Units of item $i \in I_{\text{SF}} \cup I_{\text{FG}}$ started on line $l$ on day $d$.
     - $y_{i, l, d} \in \{0, 1\}$: Binary setup indicator equal to $1$ if line $l$ produces item $i$ on day $d$.
@@ -150,18 +152,18 @@ Competition 1/
     - **Option A (VIP-First & Risk-Averse):** Conservative arrival quantile $P_{90}$, high VIP shortage weight $W_{\text{short}}$.
     - **Option B (Balanced & ODM-Fair — Recommended):** Quantile $P_{80}$, balanced OTD, strong ODM fairness weight $W_{\text{fair}}$, moderate stability.
     - **Option C (Stability & Low-Changeover):** Prioritizes minimal model changeovers ($W_{\text{chg}}$ high) and minimal shop-floor disruption ($W_{\text{stab}}$ high).
-- [ ] **T1.4 — Formalize 6 Executive Business KPIs & 3 Baselines:** Define exact equations for *OTD%*, *SLA Late-Penalty Cost (\$)*, *Shared-BOM Utilization (%)*, *Total Model Changeovers*, *Schedule Stability Index (%)*, and *Solver Runtime (s)*.
+- [x] **T1.4 — Formalize 6 Executive Business KPIs & 3 Baselines:** *(Completed `2026-12-04`)* Define exact equations for *OTD%*, *SLA Late-Penalty Cost (\$)*, *Shared-BOM Utilization (%)*, *Total Model Changeovers*, *Schedule Stability Index (%)*, and *Solver Runtime (s)*.
 
-### Session 2: Preliminary Working Demo Code (`MVP v0.1`)
-- [ ] **C1.1 — Environment & Seed ODM TV Dataset (`src/data_gen/build_odm_dataset.py`):**
-  - Verify Python dependencies (`ortools`, `pandas`, `numpy`, `scikit-learn` / `lightgbm`, `streamlit`, `plotly`, `pytest`).
-  - Generate `data/odm_tv_v1/` (2 `SF` lines, 3 `FG` lines, 6 ODM TV models, shared bottleneck components `DRV_IC` and `PWR_BRD`, 18 customer orders across 3 ODM tiers, and 500 historical supplier shipment records).
-- [ ] **C1.2 — Quantile ML Delay Predictor (`src/ml/delay_predictor.py`):**
-  - Train `GradientBoostingRegressor(loss="quantile")` for $q \in \{0.50, 0.80, 0.90\}$ and output predicted arrival windows for active POs.
-- [ ] **C1.3 — Optimization Engine, Baselines & Unit Tests (`src/solver/`, `src/kpi/`, `tests/`):**
-  - Implement `cpsat_rescheduler.py` supporting both *Initial Baseline Planning* ($t_0 = 0$) and *Dynamic Rescheduling* ($t_0 > 0$ after PO delay shock), generating Options A / B / C alongside `FCFS`, `EDD`, and `Naive Deterministic CP-SAT` in `baselines.py`.
+### Session 2: Preliminary Working Demo Code (`MVP v0.1`) — *Completed `2026-12-04`*
+- [x] **C1.1 — Environment & Seed ODM TV Dataset (`src/data_gen/build_odm_dataset.py`):** *(Completed `2026-12-04`)*
+  - Verify Python dependencies (`ortools`, `pandas`, `numpy`, `scikit-learn` / `lightgbm`, `streamlit`, `plotly`, `pytest`) inside project `.venv` (`requirements.txt`).
+  - Generate `data/odm_tv_v1/` (2 `SF` lines, 3 `FG` lines, 6 ODM TV models, shared bottleneck components `DRV_IC` and `PWR_BRD`, 18 customer orders across 3 ODM tiers, and 600 historical supplier shipment records).
+- [x] **C1.2 — Quantile ML Delay Predictor (`src/ml/delay_predictor.py`):** *(Completed `2026-12-04`)*
+  - Train `LightGBM` / `GradientBoostingRegressor(loss="quantile")` for $q \in \{0.50, 0.80, 0.90\}$ and output predicted arrival windows for active POs.
+- [x] **C1.3 — Optimization Engine, Baselines & Unit Tests (`src/solver/`, `src/kpi/`, `src/explain/`, `tests/`):** *(Completed `2026-12-04`)*
+  - Implement `cpsat_rescheduler.py` supporting both *Initial Baseline Planning* ($t_0 = 0$) and *Dynamic Rescheduling* ($t_0 > 0$ after PO delay shock), generating Options A / B / C alongside `FCFS`, `EDD`, and `Naive Deterministic CP-SAT` in `baselines.py`, plus `evaluator.py` and `trade_off_narrator.py`.
   - Implement `tests/test_feasibility.py` verifying strict BOM conservation, capacity bounds, and yield scaling.
-- [ ] **C1.4 — Preliminary Interactive Streamlit App (`app.py`):**
+- [x] **C1.4 — Preliminary Interactive Streamlit App (`app.py`):** *(Completed `2026-12-04`)*
   - Build a clean 4-tab web interface:
     1. *ERP Master Data & Shared-BOM Explorer* (orders, lines, interactive BOM dependency view).
     2. *AI Supplier Delay Risk Radar* ($P_{50}/P_{80}/P_{90}$ predictions per incoming PO).
@@ -206,7 +208,7 @@ Competition 1/
 
 | Phase / Sprint | Dates | Primary Objective | Concrete Deliverables |
 | :--- | :---: | :--- | :--- |
-| **Sprint 0 (Day 1)** | **2026-12-04** *(Today)* | Project kickoff, preliminary mathematical formulation & working MVP v0.1 | `docs/PLANNING.md`, `.agents/AGENTS.md`, `docs/theory_v0.1.md`, working `src/` + `app.py` v0.1, eligibility inquiry sent to `elva@cerps.org.tw`. |
+| **Sprint 0 (Day 1)** | **2026-12-04** *(Code & Theory Done)* | Project kickoff, preliminary mathematical formulation & working MVP v0.1 | `[x]` `docs/PLANNING.md`, `[x]` `.agents/AGENTS.md`, `[x]` `docs/theory_v0.1.md`, `[x]` working `src/` + `app.py` + `tests/` v0.1 (`2026-12-04`); `[ ]` team eligibility inquiry to `elva@cerps.org.tw`. |
 | **Sprint 1** | **2026-12-05 – 12-09** *(5 days)* | Lock team roster, integrate empirical datasets (`DataCo`/`SynDelay` + `AdventureWorks`) & upgrade Solver v1.0 | 3–6 student roster locked; official Word template downloaded; v1.0 dataset pipeline; full Changeover, ODM $\epsilon$-Fairness & Stability constraints tested. |
 | **Sprint 2** | **2026-12-10 – 12-15** *(6 days)* | Run 3-Baseline + Monte Carlo benchmarks & finalize Streamlit UI v1.0 | Complete experimental KPI tables, sensitivity charts, high-DPI UI screenshots; draft **Chapters 1 & 2** of the report. |
 | **Sprint 3** | **2026-12-16 – 12-22** *(7 days)* | Write core **Chapter 3 (ERP/AI-APS System Design)** & **Chapter 4 (Implementation & Business Value)** | Full manuscript draft (Chapters 1–5) inside the official CERPS Word template, including As-Is/To-Be, ERD, and 3-layer architecture diagrams. |

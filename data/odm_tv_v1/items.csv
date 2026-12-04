@@ -1,0 +1,20 @@
+item_id,name,type,on_hand,yield_pct,transfer_lag,unit_holding_cost
+DRV_IC,Display Source Driver IC (Shared Bottleneck),RM,4200,100,0,0.08
+PWR_BRD,Universal ODM Power Supply Board,RM,1150,100,0,0.35
+MAIN_SOC_4K,4K UHD Smart TV SoC Chipset,RM,950,100,0,0.55
+MAIN_SOC_FHD,Full-HD TV Controller SoC,RM,650,100,0,0.3
+OC_PANEL_43,43-inch Open-Cell LCD Glass,RM,480,100,0,1.1
+OC_PANEL_55,55-inch Open-Cell LCD Glass (Shared),RM,680,100,0,1.65
+OC_PANEL_65,65-inch Open-Cell LCD Glass,RM,320,100,0,2.25
+CHASSIS_PACK,"Rear Bezel, Stand & Carton Kit",RM,2200,100,0,0.25
+PANEL_MOD_43,43-inch Backlight & Panel Module,SF,180,98,1,1.85
+PANEL_MOD_55,55-inch Backlight & Panel Module (Shared),SF,260,98,1,2.6
+PANEL_MOD_65,65-inch Backlight & Panel Module,SF,110,98,1,3.4
+PCBA_MAIN_4K,4K Mainboard SMT Subassembly (Shared),SF,310,98,1,1.45
+PCBA_MAIN_FHD,FHD Mainboard SMT Subassembly (Shared),SF,210,99,1,0.95
+TV43_FHD_ECO,43-inch FHD Entry TV (Economy ODM),FG,40,98,0,3.2
+TV43_4K_STD,43-inch 4K Smart TV (Standard ODM),FG,30,98,0,3.8
+TV55_FHD_ECO,55-inch FHD Commercial Display (Economy ODM),FG,25,98,0,4.3
+TV55_4K_STD,55-inch 4K UHD Smart TV (Standard ODM),FG,35,97,0,4.9
+TV55_4K_VIP,55-inch 4K QLED Flagship TV (VIP ODM),FG,30,97,0,5.8
+TV65_4K_VIP,65-inch 4K Mini-LED Flagship TV (VIP ODM),FG,20,96,0,7.1
