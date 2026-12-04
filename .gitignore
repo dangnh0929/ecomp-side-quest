@@ -1,0 +1,72 @@
+# =============================================================================
+# Python Bytecode, Packaging & Virtual Environments
+# =============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+
+.venv/
+venv/
+env/
+.conda/
+
+# =============================================================================
+# Testing, Type-Checking & Linting Caches
+# =============================================================================
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# =============================================================================
+# Secrets, Environment Variables & Streamlit Local Credentials
+# =============================================================================
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# =============================================================================
+# Large Raw External Datasets & Temporary Model Artifacts
+# Keep canonical benchmark CSVs in data/odm_tv_v1/ tracked in Git,
+# while ignoring bulky raw downloads (e.g., 90MB+ DataCo CSVs or SQL .bak files)
+# =============================================================================
+data/raw/*
+!data/raw/.gitkeep
+*.bak
+*.7z
+models/*.pkl
+models/*.joblib
+models/*.lgb
+
+# =============================================================================
+# Microsoft Office Temporary Lock Files & Heavy Video Recordings
+# =============================================================================
+~$*.docx
+~$*.doc
+~$*.xlsx
+~$*.pptx
+~*.tmp
+*.mp4
+*.mov
+*.mkv
+
+# =============================================================================
+# Jupyter, IDE & OS Metadata
+# =============================================================================
+.ipynb_checkpoints/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# =============================================================================
+.agents/
+# =============================================================================
