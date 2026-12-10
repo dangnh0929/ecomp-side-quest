@@ -1,244 +1,169 @@
-# Master Project Plan — `ecomp2027` Competition Entry
+# Master Project Plan (v2.0) — `ecomp2027` Web App & 3-Member Team Roadmap
 
 > **Exclusive Target Competition:** **2027 E化系統創意應用競賽 (`ecomp2027`)** (`https://cerps.org.tw/zh-TW/article/seminar/ecomp2027`)  
 > **Organizers:** Feng Chia University (逢甲大學) & Chinese Enterprise Resource Planning Society (CERPS, 中華企業資源規劃學會)  
-> **Planning Kickoff Date (Day 1):** **2026-12-04**  
-> **Preliminary Submission Deadline:** **2026-12-31** *(**28 days** total including today)*  
+> **Plan Revision Date:** **2026-12-10 (v2.0 — Post Team Alignment Discussion)** *(Kickoff v0.1 completed `2026-12-04`)*  
+> **Preliminary Submission Deadline:** **2026-12-31** *(**21 days** remaining)*  
 > **Preliminary Results Announcement:** Expected **2027-01-29**  
 > **Final Round & In-Person Live Demo:** **2027-03-20 (Saturday)** at Feng Chia University, Taichung  
 
 ---
 
-## 1. Strategic Positioning & Project Objectives
+## 0. How This Modular Planning System Works (Self-Editable Team Plans)
 
-### 1.1. Core Strategic Decisions
-1. **100% Exclusive Focus on `ecomp2027`:** Do not submit a parallel manuscript to the `ICBDERP 2027` conference. Concentrate all engineering and writing effort on the **30-page enterprise system report** and the **interactive Web Prototype (Live System Demo)**, completely eliminating any dual-submission or self-plagiarism compliance risk.
-2. **Retain the ODM TV Electronics Manufacturing Domain:** Address **Two-Stage Dynamic Production Rescheduling (`SF` Semi-Finished Goods → `FG` Finished TVs) coupled with Shared-BOM Component Allocation under Material Arrival Uncertainty**.
-3. **Frame Strictly for CERPS / ERP Judges:** Present the system not as an isolated mathematical script, but as an **AI-APS (AI-Enabled Advanced Planning & Scheduling) extension module tightly integrated with enterprise ERP (`SD`, `PP/MRP`, `MM/ASN`, and `MES`)**.
+To allow all **3 team members** to manage, customize, and update their own schedules, tech choices, and task breakdowns independently **without causing Git merge conflicts**, the project plan is split into **1 Shared Master Hub** + **3 Dedicated Member Plan Files**:
 
-### 1.2. Alignment Matrix with Official `ecomp2027` Scoring Criteria
+| Role / Workstream | Dedicated Self-Editable Plan File | Primary Code & Folder Ownership | Core Responsibility |
+| :--- | :--- | :--- | :--- |
+| **Shared Master Hub** *(All 3 Members)* | `docs/PLANNING.md` *(this file)* | Cross-team contracts & `report/` | Shared domain scope, frozen data/API contracts, integration dates, and 30-page report budget. |
+| **Member 1: Data Lead** | [`docs/plans/PLAN_DATA.md`](./plans/PLAN_DATA.md) | `data/`, `src/data_gen/` | High-volume daily SAP-style synthetic data generation (>100k units/mo scale), public data calibration, validation & disclosure docs. |
+| **Member 2: Frontend / Backend Lead** | [`docs/plans/PLAN_WEB_APP.md`](./plans/PLAN_WEB_APP.md) | `backend/` (or `src/api/`), `frontend/` (or `app.py`) | Full Web Application (UI/UX + REST API/state), daily SAP & delay import views, Gantt charts, cost cards & interactive deadline-negotiation console. |
+| **Member 3: AI System Lead** | [`docs/plans/PLAN_AI_SYSTEM.md`](./plans/PLAN_AI_SYSTEM.md) | `src/solver/`, `src/ml/`, `src/kpi/`, `src/explain/`, `tests/` | Daily cost-minimizing dynamic rescheduling engine (changeover cost ~17,000, pre-delivery buffers, negotiation weight tuning), SAP baselines & explanations. |
 
-| Official Evaluation Criterion | Preliminary | Finals | Strategic Design Lever to Maximize Score |
-| :--- | :---: | :---: | :--- |
-| **企業 e 化價值實踐**<br>*(Practical E-Business Value)* | **30%** | **25%** | Explicit integration architecture across 4 ERP modules (`SD`, `PP/MRP`, `MM/ASN`, `MES`); translate optimization outputs into **6 executive ODM manufacturing KPIs** (OTD%, SLA late-penalty cost saved, WIP holding cost, changeover count, schedule stability %, and planner rescheduling turnaround time). |
-| **創意應用**<br>*(Creative Application)* | **30%** | **25%** | 3-Layer **Uncertainty-Aware Predict-and-Reallocate** architecture: (1) **Quantile ML** forecasting PO arrival delay quantiles ($P_{50}, P_{80}, P_{90}$), (2) **Risk-Aware Two-Stage CP-SAT** jointly resolving **Shared-BOM** contention, `yield` loss, ODM customer $\epsilon$-fairness, and *Schedule Stability*, (3) **3 Trade-off Schedule Options** paired with natural-language decision explanations. |
-| **書面資料 / 個案文件完整性**<br>*(Document & Case Completeness)* | **30%** | **25%** | Transparent empirically-grounded benchmark dataset with verified DOIs/licenses; quantitative benchmarking against **3 Baselines** (`FCFS`, `EDD`, `Naive Deterministic CP-SAT`); complete ERD, As-Is/To-Be workflows, UI walkthroughs, and sensitivity analyses. |
-| **投稿格式符合規範**<br>*(Formatting Compliance)* | **10%** | — | Strict adherence to the **≤ 30 A4 pages** ceiling, 2 cm margins, Traditional Chinese *標楷體* (BiauKai) + English *Times New Roman* 12 pt, 1.15 line spacing, **APA 7th Edition** citations, and identical `.docx` + `.pdf` files named `隊伍名稱_作品名稱`. |
-| **簡報或演示表達能力**<br>*(Presentation & Live System Demo)* | — | **25%** | Real-time interactive **Streamlit** dashboard featuring a *What-if Disruption Simulator* ("`DRV_IC` delayed by 4 days → Re-optimize in < 10 seconds → Pre/Post Gantt & KPI comparison") backed by a pre-recorded fallback demo video. |
-
-### 1.3. Proposed Project Titles
-- **Traditional Chinese (for official `ecomp2027` cover & registration):** 智慧型雙階段產線動態重排程與共用料件配置決策支援系統：以電視 ODM 電子製造業供應延遲風險為例
-- **English:** *AI-Enabled Two-Stage Dynamic Production Rescheduling and Shared-BOM Allocation Decision Support System for ODM TV Manufacturing under Supply Delay Uncertainty*
+> **Collaboration Rule:** Each member is free to edit, reorder, or expand their own file under `docs/plans/PLAN_*.md` at any time. Only modify `docs/PLANNING.md` when all 3 members agree to change a **shared interface contract (CSV columns / JSON API schema)** or a **hard competition milestone**.
 
 ---
 
-## 2. ERP – AI-APS Business Architecture & Dataset Strategy
+## 1. Updated Problem Scope & Domain Refinements (From `docs/draft_conversation.md`)
 
-### 2.1. End-to-End ERP – AI-APS – MES Integration Architecture
+Based on the team's `2026-12-10` factory workflow review (`docs/draft_conversation.md`), the v2.0 system incorporates six real-world operational mechanics from TV manufacturing:
+
+1. **Overcoming Legacy SAP Scheduling Limitations (High-Volume Daily Cadence):**
+   - In real TV plants handling **>100,000 units/month** (tier-1 clients ordering ~60,000–70,000 units vs. smaller clients ordering ~10,000–20,000 units), the Sales team imports confirmed orders into **SAP**.
+   - **Pain Point:** Standard SAP scheduling statically sorts orders by **delivery deadline (Earliest Due Date)** and falls back to **client order volume** during conflicts. It fails to dynamically optimize **daily line capacities**, **mid-process (WIP) bottlenecks**, **line switching costs**, and **client-specific pre-delivery lead times** when raw materials arrive late.
+   - **Cadence:** Our Web Application operates on a **Daily Rescheduling Cadence**, ingesting daily sales orders and daily material delay updates to produce an actionable daily line schedule and cost-impact report.
+2. **Exogenous Material Delay Feed (Clear System Boundary):**
+   - Our system **does not investigate root causes** of supplier delays. Upstream departments (Purchasing / Logistics / SAP MM) feed **material delay notifications and delay reasons** (carrier congestion, weather, geopolitical/customs policy) directly into the platform.
+   - When prioritized **Client A** suffers a component delay (e.g., 2 days late) and cannot be assembled, the AI shifts/extends Client A's window and promotes a material-ready order (e.g., **Client B**) onto the line to avoid idle starvation while minimizing total financial loss. *(Note: The v0.1 `QuantileDelayPredictor` remains available as an optional risk-buffer estimator when exact delay length is uncertain.)*
+3. **Client-Specific Pre-Delivery Buffers (7-Day Testing & Customs Clearance):**
+   - Certain clients mandate **at least 7 days of random quality testing/inspection** prior to delivery, while specific domestic/bonded or export orders require **customs declaration** lead times.
+   - Effective production completion deadline for order $o$:
+     $$D^{\text{eff}}_o = \text{due\_day}_o - \left(\text{testing\_lead\_days}_o + \text{customs\_lead\_days}_o\right)$$
+4. **Explicit Line Changeover / Switching Cost (`~17,000` per Model Switch):**
+   - Switching a line between TV sizes/models (e.g., **65-inch → 55-inch**) requires equipment reconfiguration, material restaging, and staff reassignment—incurring both **transfer/changeover capacity lag** and an explicit switching cost of **~17,000** cost units per switch.
+   - Because some financial loss is inevitable during supply disruptions, the AI solver explicitly **minimizes total disruption cost** (`Changeover Switching Cost + Contractual Late-Delivery Penalty Cost + WIP/Holding Cost`).
+5. **Human-in-the-Loop Deadline Negotiation & Priority Weight Override:**
+   - Smaller or mid-tier clients (e.g., Client B or C) may have imminent deadlines carrying **strict contractual penalties**, whereas running another client first saves substantial changeover cost.
+   - The Web App enables planners to **evaluate deadline-extension negotiation savings** ("How much cost do we save if Client B extends their deadline by $k$ days?") and adjust **priority weights / strict-deadline locks** based on the client's response (if Client B refuses to extend, boosting their weight forces the AI to schedule Client B ahead of lower-urgency orders).
+6. **Official `ecomp2027` Synthetic Data Compliance (`Checklist A2` Resolved!):**
+   - Competition organizers (`elva@cerps.org.tw`) officially confirmed via email that **synthetic datasets are permitted**, provided that:
+     1. The team **explicitly discloses** in the report and application that synthetic data is used.
+     2. **Zero confidential company data or proprietary corporate patterns** are leaked—all synthetic generators must be built strictly from public open datasets and general industry engineering benchmarks.
+
+---
+
+## 2. System Architecture & 3-Member Integration Flow
 
 ```mermaid
 flowchart LR
-    subgraph ERP["Enterprise ERP Core (SAP / Odoo Schema)"]
-        SD["Sales & Distribution (SD)<br/>ODM Customer Orders, Due Dates, VIP Tiers"]
-        PP["Production Planning (PP/MRP)<br/>2-Stage Shared BOMs, Yields, Work Centers"]
-        MM["Materials Management (MM)<br/>Purchase Orders (PO), Vendor Logs, ASN"]
+    subgraph DATA["Workstream 1: Data Pipeline (Member 1)"]
+        SAP_IN["Daily SAP Order & WIP Feeds<br/>(>100k/mo scale, 60k-70k vs 10k-20k clients)"]
+        DELAY_IN["Upstream Dept Material Delay Feed<br/>(Delay Days & Carrier/Weather/Customs Reason)"]
+        MSTR["Master Tables: Lines (~17k switch cost),<br/>2-Stage Shared BOM, 7-Day Test & Customs Buffers"]
     end
 
-    subgraph APS["Proposed Module: AI-APS Decision Support Engine"]
-        L1["Layer 1: Quantile ML Predictor<br/>Forecasts PO Arrival Delay Quantiles P50 / P80 / P90"]
-        L2["Layer 2: Risk-Aware Two-Stage CP-SAT<br/>SF-FG Flow, Yield Loss, Changeovers,<br/>ODM Fairness & Schedule Stability"]
-        L3["Layer 3: Interactive DSS & Explainable AI<br/>3 Trade-off Options + What-if Simulator<br/>+ Automated Trade-off Narrator"]
+    subgraph AI["Workstream 3: AI Optimization System (Member 3)"]
+        SOLVER["Daily Cost-Minimizing CP-SAT Rescheduler<br/>Minimizes Switching + Penalty + Delay Loss"]
+        NEG["Negotiation & Priority-Weight Evaluator<br/>(Extend Deadline Savings vs. Strict Contract Lock)"]
+        BASE["Benchmarks & Deterministic Narrator<br/>(vs. Static SAP EDD+Volume & FCFS)"]
     end
 
-    subgraph MES["Shop-Floor Execution (MES)"]
-        WO["Released Work Orders<br/>Material Kitting & Daily SF/FG Line Schedules"]
+    subgraph WEB["Workstream 2: Web Application — Frontend & Backend (Member 2)"]
+        API["Backend API & Session State<br/>(FastAPI / Python Service Layer)"]
+        UI["Interactive Web Frontend Dashboard<br/>- Daily SAP Order & Delay Console<br/>- Line Gantt & Cost Breakdown Cards<br/>- Client Negotiation & Weight Sliders"]
     end
 
-    SD --> L2
-    PP --> L2
-    MM --> L1
-    L1 -->|"Risk-Adjusted Material Availability Windows"| L2
-    L2 -->|"3 Pareto Trade-off Schedules & KPIs"| L3
-    L3 -->|"Planner Selects & Approves Option"| WO
-    WO -.->|"Actual Good Output (Yield) & Inventory Feedback"| PP
+    SAP_IN --> API
+    DELAY_IN --> API
+    MSTR --> API
+    API <-->|"JSON / Python Service Contract"| SOLVER
+    SOLVER <--> NEG
+    SOLVER --> BASE
+    BASE --> API
+    API <--> UI
 ```
 
-### 2.2. Standardized Dataset Strategy (Option A — *Empirically-Grounded Composite Benchmark*)
+---
 
-To ensure **100% license compliance**, **genuine ML training + combinatorial optimization**, and **zero dependency on slow corporate NDA approvals within 28 days**, the project synthesizes verified open datasets audited in `docs/drafts_2.md`:
+## 3. Frozen Cross-Team Interface Contracts (v2.0 Schema)
 
-| System Data Table | Canonical Repo CSV Path | Verified Open Source & License | Mapping & Calibration to ODM TV Manufacturing |
+To ensure all 3 members can develop in parallel without breaking each other's code, the following **backward-compatible v2.0 table schemas** (`data/odm_tv_v1/` or `data/odm_tv_v2_daily/`) act as the shared contract:
+
+### 3.1. Data Contract (Member 1 → Member 2 & Member 3)
+All v0.1 columns remain supported so existing tests pass, extended with the v2.0 fields from `docs/draft_conversation.md`:
+
+| Table | Existing Core Columns (v0.1) | New / Upgraded v2.0 Columns (Dec 10 Alignment) | Purpose |
 | :--- | :--- | :--- | :--- |
-| **1. Historical Supplier Shipments & Active POs** *(Trains Layer 1 ML)* | `data/odm_tv_v1/supplier_history.csv`<br>`data/odm_tv_v1/po_arrivals.csv` | - **SynDelay** (`lx249/syndelay`, Univ. of Cambridge 2025 — Open Access)<br>- **DataCo Smart Supply Chain** (`DOI: 10.17632/8gx2fvg2k6.5` — `CC BY 4.0`)<br>- Maritime delay bounds calibrated to **Sea-Intelligence** statistics (3–8 days) | Extract shipping mode, route distance, supplier reliability, and port congestion features to train **Quantile LightGBM / Gradient Boosting** predicting arrival delays for `DRV_IC`, `PWR_BRD`, `OC_PANEL_55`, `OC_PANEL_65`, and `MAIN_SOC`. |
-| **2. Item Master (RM, SF, FG) & Process Yields** | `data/odm_tv_v1/items.csv` | - `Production.Product` & `WorkOrder.ScrappedQty` relational schema from **Microsoft AdventureWorks** (`MIT License`) | Define three `type` levels: `RM` (Raw Materials), `SF` (Semi-Finished subassemblies: `PANEL_MOD_55`, `PANEL_MOD_65`, `PCBA_MAIN_4K`, `PCBA_MAIN_FHD` with `transfer_lag = 1` day, `yield_pct = 98%`), and `FG` (6 ODM TV models 43"–65" with `yield_pct = 96%–98.5%`). |
-| **3. Two-Stage Shared Bill of Materials (BOM)** | `data/odm_tv_v1/bom.csv` | - `Production.BillOfMaterials` (**AdventureWorks**, `MIT`)<br>- Component commonality ratios referenced from **Stadtler & Sürie MLCLSP** | Construct a 2-tier DAG (`RM` → `SF` → `FG`) where bottleneck components (`DRV_IC`, `PWR_BRD`, `PCBA_MAIN_4K`) are shared across TV models belonging to 3 competing ODM customer tiers (`VIP`, `STD`, `ECO`). |
-| **4. Two-Stage Production Lines & Changeovers** | `data/odm_tv_v1/lines.csv` | - `Production.Location` & `WorkOrderRouting` (**AdventureWorks**, `MIT`) calibrated to TV assembly engineering specs | Configure dedicated stage lines (`SF_L1`, `SF_L2` for Module/PCBA; `FG_L1`, `FG_L2`, `FG_L3` for Final Assembly) with `capacity_per_day` (250–450 units/day), `changeover_loss_units` (equivalent to 30–60 min setup loss), and daily operating cost. |
-| **5. ODM Customer Orders & SLA Priorities** | `data/odm_tv_v1/orders.csv` | - `Sales.SalesOrderDetail` (**AdventureWorks**, `MIT`) & `Customer Segment` (**DataCo**, `CC BY 4.0`) | Populate 15–30 ODM customer orders across `Brand_A_VIP`, `Brand_B_STD`, and `Brand_C_ECO`, specifying `due_day`, `qty`, `priority_weight`, `late_penalty_per_unit` (\$), and `min_fill_rate`. |
+| **`orders.csv`** | `order_id, customer_id, customer_tier, fg_id, qty, due_day, priority_weight, late_penalty_per_unit, min_fill_rate` | `order_date, testing_lead_days, customs_lead_days, is_deadline_negotiable, max_extension_days` | Captures high-volume daily SAP order imports, **7-day pre-delivery random testing**, **customs clearance lag**, and negotiation flexibility. |
+| **`lines.csv`** | `line_id, stage, capacity_per_day, changeover_loss_units, daily_operating_cost` | `changeover_cost, supported_sizes` | Captures explicit **~17,000 switching cost** (e.g., 65" → 55" equipment/material/staff changeover) alongside capacity lag. |
+| **`po_arrivals.csv`** *(Material Delay Feed)* | `po_id, item_id, supplier_id, planned_arrival_day, qty, shipping_mode, distance_km, port_congestion_idx` | `reported_delay_days, delay_reason, reported_by_dept` | Represents exogenous **material delay alerts** received directly from Purchasing/Logistics (`Carrier`, `Weather`, `Customs/Policy`, `None`). |
+| **`items.csv` & `bom.csv`** | `item_id, name, type (RM|SF|FG), on_hand, yield_pct, transfer_lag, unit_holding_cost` + `parent_id, child_id, qty_per` | `size_inch` (on `FG`/`SF` items, e.g., `55`, `65`, `43`) | Tracks WIP (`SF`) and TV (`FG`) sizes for size-dependent changeover tracking and Shared-BOM component contention. |
 
-> **Mandatory Provenance Rule:** Never copy raw `.xlsx` files from `osf.io/sejb5` (`No License`) or misapply `zenodo.org/records/8392704`. Dedicate a specific subsection in Chapter 3 of the 30-page report (*"Data Provenance, ODM TV Parameter Calibration, and Modeling Assumptions"*) clearly separating empirical dataset distributions from calibrated TV line parameters.
-
----
-
-## 3. Standardized Project Directory Structure
-
-```text
-Competition 1/
-├── README.md                      # Project overview, ERP-AI-APS architecture & quickstart guide
-├── requirements.txt               # Python package dependencies (.venv)
-├── .agents/
-│   └── AGENTS.md                  # Workspace context, schema conventions, language & self-update rules
-├── docs/
-│   ├── drafts.md                  # Original ideation thread (Q1-Q7, preserved in Vietnamese)
-│   ├── drafts_2.md                # Competition criteria analysis, Research Gap audit & dataset review
-│   ├── PLANNING.md                # Master execution plan & checklist tracker (this file)
-│   ├── theory_v0.1.md             # Mathematical formulation, notation, ML + CP-SAT equations & KPIs
-│   └── report_outline_30p.md      # Detailed 30-page chapter & figure blueprint for ecomp2027
-├── data/
-│   ├── raw/                       # Downloaded open datasets (SynDelay / DataCo / AdventureWorks extracts)
-│   └── odm_tv_v1/                 # Canonical 6-table CSV input suite for the AI-APS engine
-│       ├── items.csv
-│       ├── bom.csv
-│       ├── lines.csv
-│       ├── orders.csv
-│       ├── po_arrivals.csv
-│       └── supplier_history.csv
-├── src/
-│   ├── data_gen/
-│   │   └── build_odm_dataset.py   # Reproducible dataset builder & parameter calibration script
-│   ├── ml/
-│   │   └── delay_predictor.py     # Quantile LightGBM/GBR forecasting P50, P80, P90 PO arrival delays
-│   ├── solver/
-│   │   ├── cpsat_rescheduler.py   # Risk-Aware Two-Stage CP-SAT (Yield, Shared BOM, Fairness, Stability)
-│   │   └── baselines.py           # 3 Baselines: FCFS, EDD/VIP-Priority, Naive Deterministic CP-SAT
-│   ├── kpi/
-│   │   └── evaluator.py           # Computes 6 executive Business KPIs & scenario comparison tables
-│   └── explain/
-│       └── trade_off_narrator.py  # Deterministic offline trade-off explanation generator (+ optional LLM)
-├── app.py                         # Interactive Streamlit Web DSS for screenshots & Finals Live Demo
-├── tests/
-│   └── test_feasibility.py        # Automated checks for BOM conservation, Yield, Capacity & Due Dates
-└── report/
-    ├── figures/                   # High-resolution KPI charts, ERP architecture diagrams & UI screenshots
-    └── submission/                # Final identical submission pair: 隊伍名稱_作品名稱.docx & .pdf
-```
+### 3.2. Backend ↔ AI Engine Service Contract (Member 3 ↔ Member 2)
+Member 3 exposes clean, stateless Python functions (in `src/solver/` & `src/kpi/`) that Member 2's Backend API (`FastAPI` or Streamlit controller) calls directly:
+1. **`run_daily_reschedule(dataset, current_day, delay_overrides, weight_overrides, deadline_extensions) -> RescheduleResult`**
+   - Returns:
+     - `schedules`: Daily line-by-line production blocks (`line_id, day, item_id, order_id, start_qty, good_qty, is_changeover`).
+     - `cost_summary`: `total_cost`, `changeover_cost_total`, `late_penalty_cost_total`, `holding_cost_total`, `cost_saved_vs_sap_static`.
+     - `order_status`: Per-order `effective_assembly_due_day` (accounting for 7-day test + customs), `projected_completion_day`, `on_time_qty`, `shortfall_qty`, `contract_penalty`, and `negotiation_recommendation`.
+     - `tradeoff_options`: `Option A (Strict Contract / VIP Priority)`, `Option B (Minimum Total Cost — Recommended)`, `Option C (Low-Changeover / Negotiation-Assisted)`.
+     - `sap_baseline_comparison`: Side-by-side KPI comparison against **Legacy SAP Static Rule (Deadline + Order Volume)** and **FCFS**.
+     - `explanation_text`: Deterministic bullet-point summary explaining *which orders were swapped, why, and how much cost was saved*.
 
 ---
 
-## 4. Detailed Day-1 Execution Plan — Today (`2026-12-04`)
+## 4. Alignment with `ecomp2027` Scoring Criteria
 
-> **Hard Deliverable Target for Today (`2026-12-04`):** Complete the **Preliminary Theoretical Formulation (`docs/theory_v0.1.md`)** and an **End-to-End Working Demo Prototype (`MVP v0.1`)**, while initiating team eligibility verification.
-
-### Session 1: Preliminary Theory & Mathematical Formulation (`docs/theory_v0.1.md`) — *Completed `2026-12-04`*
-- [x] **T1.1 — ERP Workflow & Rescheduling Horizon Definition:** *(Completed `2026-12-04`)* Formalize the event-driven trigger from an inbound `ASN / PO Delay Alert` in the `MM` module to `AI-APS` dynamic rescheduling at current day $t_0$ (*frozen window* $[0, t_0 - 1]$, *rescheduling window* $[t_0, H]$).
-- [x] **T1.2 — Layer 1 Mathematical Formulation (Quantile Delay Prediction):** *(Completed `2026-12-04`)*
-  - Inputs: Supplier reliability history, shipping mode, route distance, port congestion index, and order quantity.
-  - Pinball Loss ($\mathcal{L}_q$) minimization to estimate arrival delay quantiles $\hat{\Delta}_{p, q}$ for $q \in \{0.50, 0.80, 0.90\}$, yielding risk-adjusted effective PO availability days: $d^{\text{eff}}_{p, q} = d^{\text{plan}}_p + \lceil \hat{\Delta}_{p, q} \rceil$.
-- [x] **T1.3 — Layer 2 Mathematical Formulation (Risk-Aware Two-Stage CP-SAT):** *(Completed `2026-12-04`)*
-  - **Decision Variables:**
-    - $x_{i, l, d} \in \mathbb{Z}_{\ge 0}$: Units of item $i \in I_{\text{SF}} \cup I_{\text{FG}}$ started on line $l$ on day $d$.
-    - $y_{i, l, d} \in \{0, 1\}$: Binary setup indicator equal to $1$ if line $l$ produces item $i$ on day $d$.
-    - $g_{i, d} \in \mathbb{Z}_{\ge 0}$: Good output units of item $i$ completed on day $d$ after `yield_pct` ($\eta_i$) scrap loss.
-    - $\text{ot}_o \in [0, Q_o]$: On-time fulfilled units for customer order $o$.
-    - $s_c \ge 0$: Non-negative soft slack variable for ODM customer tier $c$ minimum fill-rate ($\epsilon$-fairness).
-    - $\delta_{i, l, d} \ge |x_{i, l, d} - x^{\text{base}}_{i, l, d}|$: Absolute deviation from the baseline schedule (*Schedule Nervousness*).
-  - **Core Constraints:**
-    1. *Process Yield Loss:* $100 \cdot g_{i, d} \le \eta_i \sum_{l} x_{i, l, d}$.
-    2. *Daily Line Capacity & Model Changeover Loss:* $\sum_i x_{i, l, d} + \text{ChangeoverLoss}_{l, d} \le \text{Cap}_l$, linked via $x_{i, l, d} \le \text{Cap}_l \cdot y_{i, l, d}$, where $\text{ChangeoverLoss}_{l, d} = \kappa_l \cdot \max\left(0, \sum_i y_{i, l, d} - 1\right)$.
-    3. *Shared-BOM Raw Material & Lagged Semi-Finished Conservation:* Cumulative consumption $\sum_{t \le d} \sum_{i} \text{BOM}_{i, k} \sum_l x_{i, l, t}$ cannot exceed initial on-hand inventory + cumulative PO arrivals available by day $d$ under quantile $q$ + cumulative good `SF` output completed by day $d - \tau_k$ (where $\tau_k$ is `transfer_lag`).
-    4. *Earliest-Due-First (EDF) Cumulative Order Fulfillment:* For every finished TV model $f$ and due-date cutoff $D$, $\sum_{o: \text{fg}(o)=f, \text{due}_o \le D} \text{ot}_o \le \text{OH}_f + \sum_{t \le D} g_{f, t}$.
-    5. *Soft ODM $\epsilon$-Fairness Constraint:* Ensure each ODM customer/tier $c$ achieves its minimum contractual fill rate $\alpha_c$ up to slack $s_c$, preventing complete starvation of smaller ODM accounts while guaranteeing feasibility under severe shortages.
-  - **Multi-Scenario Weighted Objective Function (Generating 3 Trade-off Options):**
-    $$\min \; W_{\text{short}} \sum_o w_o (Q_o - \text{ot}_o) + W_{\text{fair}} \sum_c s_c + W_{\text{chg}} \sum_{l, d} \text{ChangeoverLoss}_{l, d} + W_{\text{stab}} \sum_{i, l, d} \delta_{i, l, d}$$
-    - **Option A (VIP-First & Risk-Averse):** Conservative arrival quantile $P_{90}$, high VIP shortage weight $W_{\text{short}}$.
-    - **Option B (Balanced & ODM-Fair — Recommended):** Quantile $P_{80}$, balanced OTD, strong ODM fairness weight $W_{\text{fair}}$, moderate stability.
-    - **Option C (Stability & Low-Changeover):** Prioritizes minimal model changeovers ($W_{\text{chg}}$ high) and minimal shop-floor disruption ($W_{\text{stab}}$ high).
-- [x] **T1.4 — Formalize 6 Executive Business KPIs & 3 Baselines:** *(Completed `2026-12-04`)* Define exact equations for *OTD%*, *SLA Late-Penalty Cost (\$)*, *Shared-BOM Utilization (%)*, *Total Model Changeovers*, *Schedule Stability Index (%)*, and *Solver Runtime (s)*.
-
-### Session 2: Preliminary Working Demo Code (`MVP v0.1`) — *Completed `2026-12-04`*
-- [x] **C1.1 — Environment & Seed ODM TV Dataset (`src/data_gen/build_odm_dataset.py`):** *(Completed `2026-12-04`)*
-  - Verify Python dependencies (`ortools`, `pandas`, `numpy`, `scikit-learn` / `lightgbm`, `streamlit`, `plotly`, `pytest`) inside project `.venv` (`requirements.txt`).
-  - Generate `data/odm_tv_v1/` (2 `SF` lines, 3 `FG` lines, 6 ODM TV models, shared bottleneck components `DRV_IC` and `PWR_BRD`, 18 customer orders across 3 ODM tiers, and 600 historical supplier shipment records).
-- [x] **C1.2 — Quantile ML Delay Predictor (`src/ml/delay_predictor.py`):** *(Completed `2026-12-04`)*
-  - Train `LightGBM` / `GradientBoostingRegressor(loss="quantile")` for $q \in \{0.50, 0.80, 0.90\}$ and output predicted arrival windows for active POs.
-- [x] **C1.3 — Optimization Engine, Baselines & Unit Tests (`src/solver/`, `src/kpi/`, `src/explain/`, `tests/`):** *(Completed `2026-12-04`)*
-  - Implement `cpsat_rescheduler.py` supporting both *Initial Baseline Planning* ($t_0 = 0$) and *Dynamic Rescheduling* ($t_0 > 0$ after PO delay shock), generating Options A / B / C alongside `FCFS`, `EDD`, and `Naive Deterministic CP-SAT` in `baselines.py`, plus `evaluator.py` and `trade_off_narrator.py`.
-  - Implement `tests/test_feasibility.py` verifying strict BOM conservation, capacity bounds, and yield scaling.
-- [x] **C1.4 — Preliminary Interactive Streamlit App (`app.py`):** *(Completed `2026-12-04`)*
-  - Build a clean 4-tab web interface:
-    1. *ERP Master Data & Shared-BOM Explorer* (orders, lines, interactive BOM dependency view).
-    2. *AI Supplier Delay Risk Radar* ($P_{50}/P_{80}/P_{90}$ predictions per incoming PO).
-    3. *Baseline Schedule & 3 Trade-off Options* (KPI comparison table + 2-stage `SF`/`FG` Plotly Gantt charts).
-    4. *Disruption What-if Simulator* (interactive slider to delay `DRV_IC` by $X$ days on day $t_0$ → re-optimize in seconds → display Pre/Post & Baseline KPI deltas + automated trade-off explanation).
+| Official Criterion | Prelim | Finals | How Our 3-Member Web App Maximizes Points |
+| :--- | :---: | :---: | :--- |
+| **企業 e 化價值實踐**<br>*(Practical E-Business Value)* | **30%** | **25%** | Directly addresses a real **SAP production planning bottleneck** in >100k-unit/month TV plants (7-day QC testing, customs buffers, ~17,000 switching cost, client deadline negotiation). Quantifies financial cost savings vs. legacy SAP scheduling. |
+| **創意應用**<br>*(Creative Application)* | **30%** | **25%** | Combines **AI Cost-Minimizing Two-Stage CP-SAT Rescheduling** with an interactive **Human-in-the-Loop Client Negotiation & Weight-Tuning Engine** and deterministic natural-language decision explanations. |
+| **書面資料 / 個案文件完整性**<br>*(Document & Case Completeness)* | **30%** | **25%** | Full-scale daily synthetic dataset transparently disclosed per CERPS guidelines, SAP As-Is vs. AI-APS To-Be process diagrams, full Web App architecture, and rigorous baseline cost comparisons. |
+| **投稿格式符合規範**<br>*(Formatting Compliance)* | **10%** | — | Strictly **≤ 30 A4 pages**, 2 cm margins, *標楷體* + *Times New Roman* 12 pt, 1.15 spacing, **APA 7th ed.**, identical `.docx` + `.pdf` named `隊伍名稱_作品名稱`. |
+| **簡報或演示表達能力**<br>*(Presentation & Live Demo)* | — | **25%** | Polished Web Application demonstrating a live daily crisis: *"Client A's 65-inch material delayed 2 days → AI promotes Client B, evaluates ~17,000 changeover vs. Client C penalty, tests deadline negotiation slider in real time."* |
 
 ---
 
-## 5. Complete Execution Tracker for `docs/drafts_2.md` Action Checklists
+## 5. Master Timeline & Shared Milestones (`2026-12-10` → `2027-03-20`)
 
-### Checklist A — Administration, Team Roster & `ecomp2027` Eligibility *(2026-12-04 to 2026-12-07)*
-- [ ] **A1. Finalize 3–6 Enrolled Student Roster:** Ensure the team has **3 to 6 currently enrolled undergraduate/graduate students** (each registered on only 1 team) and designate 1 Team Leader (聯絡人).
-- [ ] **A2. Email CERPS Organizers (`elva@cerps.org.tw` / `(03) 426-4248`):**
-  - Confirm eligibility rules for international degree students enrolled at Taiwanese universities (NTPU).
-  - Confirm whether the 30-page report and Finals presentation may be delivered in English or must be in Traditional Chinese.
-- [ ] **A3. Download Official Word Template (`投稿範本`) & Inspect Ragic Submission Form:** Retrieve the official formatting template from the `ecomp2027` webpage and verify required Ragic metadata fields.
-- [ ] **A4. Confirm 100% In-Person Finals Availability:** Verify every team member can attend in person at Feng Chia University, Taichung on **Saturday, 2027-03-20** (absence triggers a 2-year ban and forfeits participation certificates).
+> **Completed Foundation (`2026-12-04` – `2026-12-10`):**
+> - `[x]` `MVP v0.1` Python engine (`src/`), `docs/theory_v0.1.md`, unit tests (`tests/test_feasibility.py`), and initial Streamlit prototype (`app.py`).
+> - `[x]` **3-Member Team Roster Formed** (Data Lead, Frontend/Backend Lead, AI System Lead — satisfies 3–6 student rule).
+> - `[x]` **Official Organizer Reply Received (`elva@cerps.org.tw`)**: Synthetic data officially approved with explicit disclosure and zero confidential leakage.
+> - `[x]` **Domain Workflow Finalized (`2026-12-10`)**: SAP pain points, daily cadence, >100k/mo scale, 7-day testing/customs buffers, ~17,000 changeover cost, and negotiation weighting locked (`docs/draft_conversation.md`).
 
-### Checklist B — Empirical Dataset Pipeline, Model Upgrades & Benchmarking *(2026-12-05 to 2026-12-15)*
-- [ ] **B1. Integrate Empirical Open Datasets (`DataCo` / `SynDelay` + `AdventureWorks` Schema):** Upgrade the v0.1 seed generator to ingest real delay distributions from `DataCo` (`DOI: 10.17632/8gx2fvg2k6.5`) / `SynDelay` and document the ODM TV calibration table.
-- [ ] **B2. Validate All Three Innovation Pillars (Targeting 30% Creativity Score):**
-  - End-to-end coupling of Layer 1 Quantile ML ($P_{50}, P_{80}, P_{90}$) into Layer 2 CP-SAT.
-  - Stress-test soft **ODM $\epsilon$-Fairness** under severe `DRV_IC` shortages (proving smaller ODM customers are protected relative to pure VIP-weighted optimization).
-  - Tune **Schedule Stability** and **Model Changeover** weights for clean, shop-floor-realistic Gantt schedules.
-- [ ] **B3. Execute Full Experimental & Monte Carlo Evaluation Suite:**
-  - Benchmark **Quantile ML + Risk-Aware CP-SAT** against **3 Baselines** (`FCFS`, `EDD / VIP-Priority Dispatching`, and `Naive Deterministic CP-SAT` using point forecasts).
-  - Run **50–100 Monte Carlo supply disruption realizations** demonstrating that `Naive Deterministic CP-SAT` suffers severe shop-floor infeasibility/lateness under unexpected delays, whereas `Risk-Aware CP-SAT` achieves superior realized OTD% and lower SLA penalty costs.
-
-### Checklist C — "Enterprise ERP Value" Packaging, 30-Page Report & Demo Polish *(2026-12-12 to 2026-12-31)*
-- [ ] **C1. Create Enterprise ERP Business Process Diagrams:**
-  - *As-Is vs. To-Be Workflow Diagram* (3–4 hours of manual cross-departmental Excel rework vs. < 15 seconds automated AI-APS rescheduling).
-  - *ERP Entity-Relationship & Module Mapping Diagram* linking the 6 CSV tables to `SD`, `PP/MRP`, `MM/ASN`, and `MES`.
-- [ ] **C2. Polish Streamlit DSS to Production-Ready v1.0:**
-  - Add executive financial/operational KPI scorecards and side-by-side Gantt diff views.
-  - Finalize `trade_off_narrator.py` (deterministic offline insight generator + optional LLM API polish).
-- [ ] **C3. Draft, Typeset & Audit the 30-Page Report:** Strictly enforce A4 portrait layout, 2 cm margins, *標楷體* + *Times New Roman* 12 pt, 1.15 spacing, APA 7th ed. references, and **≤ 30 pages total** inclusive of cover, TOC, and references.
-- [ ] **C4. Record Backup Demo Video & Submit 24–48 Hours Early:** Export byte-aligned `隊伍名稱_作品名稱.docx` and `隊伍名稱_作品名稱.pdf`, record a 4–5 minute fallback demo video, and submit via Ragic by **2026-12-29 / 2026-12-30**.
+| Sprint / Phase | Dates | Shared Integration Milestone | Member 1 (Data) | Member 2 (Web App: FE/BE) | Member 3 (AI System) |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **Phase 1: Schema v2 & Architecture Lock** | **Dec 10 – Dec 13** *(4 days)* | Freeze v2.0 CSV columns & Backend↔AI JSON payload; download official CERPS Word template | Design v2.0 daily high-volume generator (>100k/mo scale, 7-day test/customs, ~17k changeover, dept delays) | Scaffold Web App stack (Backend API + Frontend UI shell) & define API endpoints with mock/v0.1 data | Upgrade CP-SAT objective to explicit monetary cost minimization (~17k switch + penalty) & effective due dates |
+| **Phase 2: Core Build & Integration** | **Dec 14 – Dec 19** *(6 days)* | End-to-end integration of v2.0 Data + AI Engine + Web App UI | Generate realistic 30-day daily benchmark suite + disruption scenarios & Data Provenance tables | Connect Backend to real AI solver; build Gantt timeline, Cost Cards & Interactive Negotiation / Weight Sliders | Implement `Legacy SAP (Deadline+Volume)` baseline, Negotiation What-If evaluator & updated tests/narrator |
+| **Phase 3: Experiments & 30-Page Report Draft** | **Dec 20 – Dec 25** *(6 days)* | Freeze all experimental numbers, high-res Web App screenshots & complete full 30-page draft | Run data quality stats & write **Ch. 1 (SAP Context)** + **Ch. 3.4 (Synthetic Data Disclosure & Calibration)** | Capture polished UI walkthrough screenshots & write **Ch. 3.1–3.2 (Web/ERP Architecture)** + **Ch. 4.1 (UI Demo)** | Run full cost-saving benchmarks vs. SAP Static & write **Ch. 2**, **Ch. 3.3 (AI Formulation)** & **Ch. 4.2–4.3 (Results)** |
+| **Phase 4: Formatting, QA & Submission** | **Dec 26 – Dec 31** *(6 days)* | Strict ≤ 30-page formatting audit, backup demo video & early Ragic upload (Dec 29–30) | Cross-check data disclosure compliance & APA 7 citations | Deploy/package reproducible local/cloud demo & record 4–5 min backup video | Verify 100% number consistency across UI, tables, and report text; co-review final `.docx` + `.pdf` |
+| **Phase 5: Finals Live Demo Prep** | **Jan 29 – Mar 20, 2027** | In-person pitch & live Web App demo at Feng Chia University (`2027-03-20`) | Present SAP business problem & realistic data scale | Drive live interactive Web App demo on stage | Present AI optimization mechanics & handle technical Q&A |
 
 ---
 
-## 6. Phase-by-Phase Execution Roadmap (`2026-12-04` → `2027-03-20`)
+## 6. 30-Page `ecomp2027` Report Budget & Co-Writing Split
 
-| Phase / Sprint | Dates | Primary Objective | Concrete Deliverables |
-| :--- | :---: | :--- | :--- |
-| **Sprint 0 (Day 1)** | **2026-12-04** *(Code & Theory Done)* | Project kickoff, preliminary mathematical formulation & working MVP v0.1 | `[x]` `docs/PLANNING.md`, `[x]` `.agents/AGENTS.md`, `[x]` `docs/theory_v0.1.md`, `[x]` working `src/` + `app.py` + `tests/` v0.1 (`2026-12-04`); `[ ]` team eligibility inquiry to `elva@cerps.org.tw`. |
-| **Sprint 1** | **2026-12-05 – 12-09** *(5 days)* | Lock team roster, integrate empirical datasets (`DataCo`/`SynDelay` + `AdventureWorks`) & upgrade Solver v1.0 | 3–6 student roster locked; official Word template downloaded; v1.0 dataset pipeline; full Changeover, ODM $\epsilon$-Fairness & Stability constraints tested. |
-| **Sprint 2** | **2026-12-10 – 12-15** *(6 days)* | Run 3-Baseline + Monte Carlo benchmarks & finalize Streamlit UI v1.0 | Complete experimental KPI tables, sensitivity charts, high-DPI UI screenshots; draft **Chapters 1 & 2** of the report. |
-| **Sprint 3** | **2026-12-16 – 12-22** *(7 days)* | Write core **Chapter 3 (ERP/AI-APS System Design)** & **Chapter 4 (Implementation & Business Value)** | Full manuscript draft (Chapters 1–5) inside the official CERPS Word template, including As-Is/To-Be, ERD, and 3-layer architecture diagrams. |
-| **Sprint 4** | **2026-12-23 – 12-28** *(6 days)* | APA 7 formatting audit, strict ≤ 30-page fitting, cross-check numbers & record Demo Video | Layout-compliant 29–30 page report; 100% consistency check between solver outputs and text; recorded 4–5 min backup demo video. |
-| **Buffer & Submit** | **2026-12-29 – 12-31** *(3 days)* | Final QA & Ragic Portal Submission | Identical `隊伍名稱_作品名稱.docx` + `隊伍名稱_作品名稱.pdf` uploaded before **2026-12-31**; confirmation receipt archived. |
-| **Finals Prep** | **2027-01-29 – 03-20** | *(Post preliminary results)* Live Demo rehearsal, slide deck & judge Q&A prep | Executive pitch deck, rehearsed live disruption demo script, 100% team attendance at Feng Chia University on **2027-03-20**. |
+> **Strict Competition Formatting:** Max **30 A4 pages total** (including cover, abstract, TOC, figures, tables, references), 2 cm margins, Chinese *標楷體* + English *Times New Roman* 12 pt, 1.15 line spacing, **APA 7th Edition**, identical `隊伍名稱_作品名稱.docx` and `.pdf`.
 
----
-
-## 7. Page Budget Allocation for the 30-Page `ecomp2027` Report
-
-> **Hard Ceiling:** Strictly **≤ 30 A4 pages total**, inclusive of cover page, abstract, table of contents, figures, tables, references, and any appendices. Keep general literature review concise and dedicate maximum space to **Chapter 3 (ERP/AI-APS Architecture & Design)** and **Chapter 4 (Prototype Walkthrough & Quantified Enterprise Value)**.
-
-| Section / Chapter | Mandatory Content Elements | Page Budget | Target Scoring Criteria |
-| :--- | :--- | :---: | :--- |
-| **Cover, Abstract & Table of Contents** | Team & project title, executive summary highlighting problem, AI-APS architecture, and quantified KPI gains (≤ 1 page), TOC & List of Figures/Tables. | **3 pages** *(pp. 1–3)* | Formatting (10%) & Completeness (30%) |
-| **Chapter 1. Introduction & Business Context (緒論)** | Component shortage pain points in ODM TV manufacturing; limitations of static MRP schedules in legacy ERP; system scope and objectives. | **3 pages** *(pp. 4–6)* | Practical E-Business Value (30%) |
-| **Chapter 2. E-Business Technology & Innovation Positioning (相關技術與創新價值)** | Comparison of legacy ERP/MRP vs. **Predict-and-Reallocate AI-APS**; concise overview of Quantile ML, CP-SAT, and capability comparison matrix highlighting creative differentiation. | **3 pages** *(pp. 7–9)* | Creative Application (30%) |
-| **Chapter 3. ERP-Integrated AI-APS System Analysis & Design (系統分析與架構設計)** | - *As-Is* vs. *To-Be* cross-departmental rescheduling workflow (1.5 pp)<br>- 4-module ERP ↔ 3-Layer AI-APS ↔ MES architecture & ERD schema (2.5 pp)<br>- Layer 1 Quantile ML & Layer 2 Risk-Aware Two-Stage CP-SAT formulation (Shared BOM, Yield, ODM Fairness, Stability) (3.5 pp)<br>- Open dataset provenance & ODM TV parameter calibration table (1.5 pp) | **9 pages** *(pp. 10–18)* | Creative Application (30%) & Completeness (30%) |
-| **Chapter 4. System Implementation, Disruption Walkthrough & Enterprise Value Evaluation (系統實作展示與企業價值評估)** | - 4-step Streamlit DSS UI walkthrough with annotated screenshots (3.5 pp)<br>- Real-time disruption case (`DRV_IC` delay shock): Option A/B/C trade-offs & automated AI explanation (2.5 pp)<br>- Quantitative benchmark vs. 3 Baselines (`FCFS`, `EDD`, `Deterministic CP-SAT`), Monte Carlo robustness & financial ROI summary for ODM plants (3.0 pp) | **9 pages** *(pp. 19–27)* | Practical E-Business Value (30%) & Completeness (30%) |
-| **Chapter 5. Conclusion, ERP Deployment Roadmap & References (結論與參考文獻)** | Key managerial takeaways, API deployment roadmap for SAP/Odoo in Taiwanese & Vietnamese SMEs/ODMs (1.5 pp); curated **APA 7th Edition** bibliography of 12–18 references (1.5 pp). | **3 pages** *(pp. 28–30)* | Completeness (30%) & APA 7 Formatting (10%) |
-| **TOTAL** | **Locked at or below the strict competition ceiling** | **30 / 30 pages** | **100% Rubric Coverage** |
+| Section / Chapter | Key Contents | Page Budget | Lead Author | Support |
+| :--- | :--- | :---: | :---: | :---: |
+| **Cover, Abstract & TOC** | Team info, executive summary of SAP pain points, AI Web App & cost savings (≤ 1 p), TOC. | **3 pp.** *(1–3)* | All (Team Lead) | All |
+| **Ch. 1. Industry Context & SAP Pain Points (緒論)** | High-volume TV plant reality (>100k units/mo); why static SAP deadline/volume sorting fails under material delays, 7-day testing, customs & 65"→55" switching costs. | **3 pp.** *(4–6)* | **Member 1 (Data)** | Member 3 |
+| **Ch. 2. E-Business Tech & AI Rescheduling Value (相關技術與創新價值)** | Legacy ERP/SAP MRP vs. AI Dynamic Cost-Minimizing Rescheduling; human-in-the-loop client deadline negotiation positioning. | **3 pp.** *(7–9)* | **Member 3 (AI)** | Member 2 |
+| **Ch. 3. Web System Architecture, Data & AI Design (系統分析與架構設計)** | - *3.1–3.2:* SAP As-Is vs. To-Be daily workflow, Full-Stack Web App (FE/BE) architecture & API/ERD (3.5 pp)<br>- *3.3:* AI Cost-Minimization formulation (~17k changeover, 7-day test/customs lag, negotiation weights) (3.5 pp)<br>- *3.4:* Synthetic dataset design (>100k/mo scale), public data calibration & **official synthetic data disclosure** (2.0 pp) | **9 pp.** *(10–18)* | **Co-authored:**<br>M2 (3.1–3.2)<br>M3 (3.3)<br>M1 (3.4) | All |
+| **Ch. 4. Web App Walkthrough & Cost-Saving Evaluation (系統實作展示與企業價值評估)** | - *4.1:* Daily Web App UI walkthrough (SAP order/delay feed, Gantt chart, Client Negotiation & Weight Override console) (4.0 pp)<br>- *4.2–4.3:* Case study (Client A delayed → promote Client B vs. Client C contract penalty) & quantitative cost savings vs. Static SAP Baseline (5.0 pp) | **9 pp.** *(19–27)* | **Co-authored:**<br>M2 (4.1)<br>M3 (4.2–4.3) | Member 1 |
+| **Ch. 5. Conclusion, SAP Integration Roadmap & References (結論與參考文獻)** | Practical enterprise deployment roadmap (1.5 pp); **APA 7th Edition** references (1.5 pp). | **3 pp.** *(28–30)* | All | All |
+| **TOTAL** | **Hard Competition Ceiling** | **30 / 30 pp.** | — | — |
 
 ---
 
-## 8. Technical & Competition Risk Register
+## 7. Shared Master Checklist (Cross-Team Gatekeepers)
 
-| Identified Risk | Severity | Mitigation & Failsafe Strategy |
-| :--- | :---: | :--- |
-| **1. CP-SAT solver runtime exceeds interactive limits (> 60s) with binary Changeover variables** | High | Cap interactive demo solver time (`max_time_in_seconds = 10–15s`, `num_workers = 8`) and `60s` for offline batch benchmarks; restrict binary setup tracking to a 10–14 day tactical horizon. |
-| **2. Hard ODM $\epsilon$-Fairness constraint causes `INFEASIBLE` status during severe shortages** | High | Formulate $\epsilon$-fairness strictly as a **high-penalty soft constraint with non-negative slack variables ($s_c \ge 0$)** so CP-SAT is guaranteed to return a valid feasible schedule under any disruption severity. |
-| **3. LLM hallucinates schedule numbers or live venue Wi-Fi fails during Finals Demo** | Medium | Enforce strict separation: all numbers are computed exclusively by CP-SAT and `evaluator.py`. Build a **100% offline deterministic `trade_off_narrator.py`** as the default engine, keeping external LLM API calls strictly optional. |
-| **4. PDF export spills onto page 31 due to cross-machine font rendering** | Medium | Target a safe **29–30 page layout**, compile PDF directly from Microsoft Word with *標楷體 (BiauKai)* and *Times New Roman* installed, and verify page-by-page parity between `.docx` and `.pdf` prior to Ragic upload. |
+- [x] **M1.** Confirm 3-member student team structure (Data, Frontend/Backend, AI System). *(Done `2026-12-10`)*
+- [x] **M2.** Obtain organizer confirmation on synthetic dataset usage & disclosure rules (`elva@cerps.org.tw`). *(Done `2026-12-10`)*
+- [ ] **M3.** Download official `ecomp2027` Word submission template (`投稿範本`) and confirm report language (English vs. Traditional Chinese) & 100% in-person attendance on `2027-03-20`.
+- [ ] **M4.** Freeze v2.0 CSV & JSON API contract across all 3 branches (`2026-12-13`).
+- [ ] **M5.** Complete end-to-end Web App + Daily Synthetic Data + Cost-Minimizing AI integration (`2026-12-19`).
+- [ ] **M6.** Complete full 30-page report draft with explicit synthetic data disclosure (`2026-12-25`).
+- [ ] **M7.** Record 4–5 min backup demo video and submit identical `.docx` + `.pdf` on Ragic (`2026-12-29 / 12-30`).
