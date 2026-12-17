@@ -35,8 +35,10 @@ from src.solver.cpsat_rescheduler import (
     ScenarioWeights,
     ScheduleResult,
     build_item_disruption_map,
+    compute_effective_due_series,
     compute_effective_po_arrivals,
     load_odm_bundle,
+    select_auto_lot_size,
     solve_cpsat_schedule,
 )
 from src.solver.data2_loader import (
@@ -224,6 +226,7 @@ def _run_sap_static_baseline_preview(
         t0=t0,
         horizon_days=horizon_days,
         disruption_delays=disruption_delays,
+        use_effective_due=False,
     )
 
 
@@ -512,6 +515,7 @@ def run_daily_reschedule(
     horizon_days: int | None = None,
     max_time_in_seconds: float = 2.0,
     use_ml_predictor: bool = False,
+    lot_size: int | None = None,
 ) -> dict[str, Any]:
     """Stateless daily rescheduling entrypoint returning the canonical v2.0 JSON contract.
 
@@ -592,18 +596,36 @@ def run_daily_reschedule(
         ).po_predictions
         default_arrival_mode = "p80"
 
-    # 6. Run fast Legacy SAP Static baseline first (provides warm-start for CP-SAT)
-    sap_res = _run_sap_static_baseline_preview(
-        bundle=bundle,
-        po_predictions=po_predictions,
-        arrival_mode=default_arrival_mode,
-        t0=t0,
-        horizon_days=H,
-        disruption_delays=resolved_delays,
-    )
+    # 6. Run fast Legacy SAP Static baseline (raw deadline) + L-quantized EDF warm-start for CP-SAT
+    eff_lot_size = select_auto_lot_size(bundle, lot_size=lot_size, horizon_days=H)
 
-    # 7. Solve Option A, Option B, Option C + FCFS concurrently (CP-SAT releases GIL in C++)
-    option_time_cap = min(max(float(max_time_in_seconds), 0.5), 10.0)
+    def _build_warm_start() -> pd.DataFrame:
+        ws_orders = bundle.orders.copy()
+        ws_orders["eff_due_day"] = compute_effective_due_series(ws_orders)
+        ws_orders = ws_orders.sort_values(
+            by=["eff_due_day", "priority_weight", "order_id"],
+            ascending=[True, False, True],
+        ).reset_index(drop=True)
+        return _run_greedy_two_stage_dispatcher(
+            bundle=bundle,
+            sorted_orders=ws_orders,
+            scenario_name="EDF Warm-Start",
+            short_code="WarmStart",
+            po_predictions=po_predictions,
+            arrival_mode=default_arrival_mode,  # type: ignore[arg-type]
+            t0=t0,
+            horizon_days=H,
+            disruption_delays=resolved_delays,
+            use_effective_due=True,
+            lot_size=eff_lot_size,
+        ).schedule_df
+
+    warm_start_df = _build_warm_start()
+
+    # 7. Solve Option A, Option B, Option C concurrently (CP-SAT releases GIL in C++)
+    option_time_cap = min(max(float(max_time_in_seconds), 1.5 if H > 40 else 0.5), 10.0)
+    if H > 40 and option_time_cap < 3.0:
+        option_time_cap = 3.0
 
     def _solve_one(opt_key: str) -> tuple[str, ScheduleResult]:
         base_preset: ScenarioWeights = SCENARIO_PRESETS[opt_key]
@@ -621,26 +643,33 @@ def run_daily_reschedule(
             baseline_schedule_df=None,
             disruption_delays=resolved_delays,
             max_time_in_seconds=option_time_cap,
-            num_workers=3,
-            warm_start_schedule_df=sap_res.schedule_df,
+            num_workers=4,
+            warm_start_schedule_df=warm_start_df,
+            lot_size=eff_lot_size,
+            relative_gap_limit=0.01,
         )
         return opt_key, res
 
+    sap_res = _run_sap_static_baseline_preview(
+        bundle=bundle,
+        po_predictions=po_predictions,
+        arrival_mode=default_arrival_mode,
+        t0=t0,
+        horizon_days=H,
+        disruption_delays=resolved_delays,
+    )
+    fcfs_res = run_fcfs_baseline(
+        bundle=bundle,
+        po_predictions=po_predictions,
+        arrival_mode=default_arrival_mode,
+        t0=t0,
+        horizon_days=H,
+        disruption_delays=resolved_delays,
+    )
+
     option_results: dict[str, ScheduleResult] = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        fcfs_future = pool.submit(
-            run_fcfs_baseline,
-            bundle=bundle,
-            po_predictions=po_predictions,
-            arrival_mode=default_arrival_mode,
-            t0=t0,
-            horizon_days=H,
-            disruption_delays=resolved_delays,
-        )
-        opt_futures = [pool.submit(_solve_one, k) for k in ("Option A", "Option B", "Option C")]
-        fcfs_res = fcfs_future.result()
-        for fut in opt_futures:
-            opt_key, res = fut.result()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for opt_key, res in pool.map(_solve_one, ("Option A", "Option B", "Option C")):
             option_results[opt_key] = res
 
     # 8. Evaluate baselines & all 3 CP-SAT trade-off options on realized PO arrivals
@@ -723,6 +752,8 @@ def run_daily_reschedule(
             "status": res_k.status,
             "arrival_mode": res_k.arrival_mode,
             "runtime_sec": res_k.runtime_sec,
+            "lot_size": res_k.lot_size,
+            "capacity_mode": res_k.capacity_mode,
             "cost_summary": option_costs[key],
             "kpis": dict(rep_k.kpi_summary),
         }
@@ -807,6 +838,8 @@ def run_daily_reschedule(
             "horizon_days": H,
             "selected_option": selected_option,
             "solver_status": sel_result.status,
+            "lot_size_used": sel_result.lot_size,
+            "capacity_mode": sel_result.capacity_mode,
             "solver_runtime_sec": sel_result.runtime_sec,
             "total_runtime_sec": total_wall,
             "active_delay_alerts": active_alerts,

@@ -178,6 +178,136 @@ class ScheduleResult:
     runtime_sec: float
     fairness_slacks: dict[str, int] = field(default_factory=dict)
     objective_value: float = 0.0
+    lot_size: int = 1
+    capacity_mode: str = "unit"
+
+
+def compute_effective_due_series(orders_df: pd.DataFrame) -> pd.Series:
+    """Compute effective assembly completion deadline ``D_eff = max(0, due - test - customs)``."""
+    raw_due = (
+        orders_df["etd_day"].astype(int)
+        if "etd_day" in orders_df.columns
+        else orders_df["due_day"].astype(int)
+    )
+    test_days = (
+        orders_df["testing_lead_days"].fillna(0).astype(int)
+        if "testing_lead_days" in orders_df.columns
+        else pd.Series(0, index=orders_df.index, dtype=int)
+    )
+    customs_days = (
+        orders_df["customs_lead_days"].fillna(0).astype(int)
+        if "customs_lead_days" in orders_df.columns
+        else pd.Series(0, index=orders_df.index, dtype=int)
+    )
+    return (raw_due - test_days - customs_days).clip(lower=0).astype(int)
+
+
+def build_time_capacity_lookup(
+    bundle: ODMDataBundle,
+    horizon_days: int,
+) -> tuple[bool, dict[tuple[str, int], int], dict[str, int], dict[str, int]]:
+    """Determine whether seconds-based ``line_calendar`` capacity applies and build fast lookups.
+
+    Returns ``(use_time_cap, avail_sec[(line_id, day)], sec_per_unit[item_id], chg_sec[line_id])``.
+    """
+    if bundle.line_calendar is None or bundle.line_calendar.empty:
+        return False, {}, {}, {}
+    if "sec_per_unit" not in bundle.items.columns:
+        return False, {}, {}, {}
+
+    prod_mask = bundle.items["type"].isin(["SF", "FG"])
+    prod_items_df = bundle.items[prod_mask]
+    if prod_items_df.empty or (prod_items_df["sec_per_unit"].fillna(0).astype(int) <= 0).any():
+        return False, {}, {}, {}
+
+    sec_per_unit = {
+        str(r.item_id): int(r.sec_per_unit)
+        for r in prod_items_df.itertuples(index=False)
+    }
+    chg_sec = {
+        str(r.line_id): int(getattr(r, "changeover_min", 40)) * 60
+        for r in bundle.lines.itertuples(index=False)
+    }
+
+    cal = bundle.line_calendar
+    avail_sec: dict[tuple[str, int], int] = {}
+    nonzero_by_line: dict[str, list[int]] = {}
+    for r in cal.itertuples(index=False):
+        lid = str(r.line_id)
+        d_idx = int(r.day_idx)
+        sec_val = max(0, int(r.available_sec))
+        if 0 <= d_idx < horizon_days:
+            avail_sec[lid, d_idx] = sec_val
+        if sec_val > 0:
+            nonzero_by_line.setdefault(lid, []).append(sec_val)
+
+    # Fill any days beyond calendar range (e.g., after deadline extensions) with typical workday capacity
+    for r in bundle.lines.itertuples(index=False):
+        lid = str(r.line_id)
+        typical = (
+            int(sorted(nonzero_by_line[lid])[len(nonzero_by_line[lid]) // 2])
+            if lid in nonzero_by_line
+            else int(getattr(r, "shifts", 1)) * 28800
+        )
+        for d in range(horizon_days):
+            if (lid, d) not in avail_sec:
+                # Preserve 6-day workweek cadence for extended days
+                avail_sec[lid, d] = 0 if (d % 7 == 0) else typical
+
+    return True, avail_sec, sec_per_unit, chg_sec
+
+
+def select_auto_lot_size(
+    bundle: ODMDataBundle,
+    lot_size: int | None = None,
+    horizon_days: int | None = None,
+) -> int:
+    """Select integer production lot quantization ``L`` based on total order volume & line capacity.
+
+    - Small test sets (``total_qty < 20,000``): ``L = 1`` (exact unit-level optimization).
+    - Medium-large sets (``20,000 <= total_qty < 80,000``): target ``L = 50``.
+    - Factory scale (``total_qty >= 80,000``, e.g., >100k TVs/month): target ``L = 100``.
+    Automatically clamps ``L`` so even the smallest single-shift FG line can run at least 2 lots/day.
+    """
+    if lot_size is not None:
+        return max(1, int(lot_size))
+    if bundle.orders.empty:
+        return 1
+
+    total_qty = int(bundle.orders["qty"].sum())
+    H = int(horizon_days) if horizon_days is not None else int(bundle.horizon_days or 30)
+    monthly_qty = total_qty * (30.0 / max(1, H))
+    if monthly_qty < 20_000:
+        return 1
+
+    target = 100 if monthly_qty >= 80_000 else 50
+
+    # Compute minimum active-day FG line unit capacity so quantization loss stays < 10%
+    use_time_cap, avail_sec, sec_per_unit, _ = build_time_capacity_lookup(bundle, H)
+    fg_lines = [str(l) for l in bundle.lines[bundle.lines["stage"] == "FG"]["line_id"].tolist()]
+    fg_items = [str(i) for i in bundle.items[bundle.items["type"] == "FG"]["item_id"].tolist()]
+
+    min_fg_line_cap = 10**9
+    if use_time_cap and fg_lines and fg_items:
+        max_fg_sec = max(sec_per_unit[i] for i in fg_items)
+        for lid in fg_lines:
+            pos_secs = [avail_sec[lid, d] for d in range(H) if avail_sec.get((lid, d), 0) > 0]
+            if pos_secs:
+                min_fg_line_cap = min(min_fg_line_cap, min(pos_secs) // max_fg_sec)
+    elif fg_lines:
+        min_fg_line_cap = int(bundle.lines[bundle.lines["stage"] == "FG"]["capacity_per_day"].min())
+
+    if min_fg_line_cap >= 10**9:
+        return target
+
+    max_safe = max(1, min_fg_line_cap // 10)
+    if target <= max_safe:
+        return target
+
+    for cand in (100, 50, 25, 20, 10, 5, 1):
+        if cand <= max_safe:
+            return cand
+    return 1
 
 
 def compute_effective_po_arrivals(
@@ -320,19 +450,35 @@ def solve_cpsat_schedule(
     max_time_in_seconds: float = 12.0,
     num_workers: int = 8,
     warm_start_schedule_df: pd.DataFrame | None = None,
+    lot_size: int | None = None,
+    relative_gap_limit: float = 0.01,
 ) -> ScheduleResult:
-    """Solve the Risk-Aware Two-Stage CP-SAT rescheduling problem."""
+    """Solve the Risk-Aware Two-Stage CP-SAT rescheduling problem.
+
+    Supports:
+      - Automatic integer lot-scaling (``L = lot_size``) with strict floor/ceiling BOM &
+        capacity conservation so high-volume (>100k TVs/month) datasets solve in ``< 4s``.
+      - Exact seconds-based ``line_calendar`` capacity (honoring 0-sec off-days) when present,
+        or backward-compatible unit-based ``capacity_per_day`` otherwise.
+      - Pre-delivery client QC testing & customs buffers via ``effective_assembly_due_day``.
+    """
     start_wall = time.perf_counter()
 
     max_time_in_seconds = min(float(max_time_in_seconds), 15.0)
-    orders_df = bundle.orders
+    orders_df = bundle.orders.copy()
     items_df = bundle.items
     bom_df = bundle.bom
     lines_df = bundle.lines
     raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
 
-    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
-    H = max(H, int(orders_df["due_day"].max()) + 1)
+    orders_df["eff_due_day"] = compute_effective_due_series(orders_df)
+    max_order_day = (
+        max(int(orders_df["due_day"].max()), int(orders_df["eff_due_day"].max()))
+        if not orders_df.empty
+        else 13
+    )
+    H = int(horizon_days) if horizon_days is not None else max_order_day + 1
+    H = max(H, max_order_day + 1)
     days = range(H)
 
     eff_po_df = compute_effective_po_arrivals(
@@ -352,6 +498,9 @@ def solve_cpsat_schedule(
     chg_loss = dict(zip(lines_df["line_id"], lines_df["changeover_loss_units"].astype(int)))
     line_stage = dict(zip(lines_df["line_id"], lines_df["stage"].astype(str)))
 
+    use_time_cap, avail_sec, sec_per_unit, chg_sec = build_time_capacity_lookup(bundle, H)
+    capacity_mode = "seconds" if use_time_cap else "unit"
+
     prod_items = [str(i) for i in info.index if typ[i] in ("SF", "FG")]
     fg_items = [str(i) for i in info.index if typ[i] == "FG"]
     all_lines = [str(l) for l in lines_df["line_id"].tolist()]
@@ -359,82 +508,126 @@ def solve_cpsat_schedule(
     base_lookup = _extract_baseline_lookup(baseline_schedule_df)
     strict_freeze = _is_frozen_window_material_feasible(bundle, eff_po_df, base_lookup, t0)
 
+    L = select_auto_lot_size(bundle, lot_size=lot_size, horizon_days=H)
+    # Preserve exact frozen window [0, t0 - 1] if baseline starts aren't quantized to L
+    if L > 1 and t0 > 0 and base_lookup:
+        if any(d < t0 and (val % L != 0) for (_, _, d), val in base_lookup.items()):
+            L = 1
+
     model = cp_model.CpModel()
 
-    # Decision variables x[i, l, d], y[i, l, d]
-    x: dict[tuple[str, str, int], cp_model.IntVar] = {}
+    # Decision variables x_lot[i, l, d] (integer lots of size L) and setup binary y[i, l, d]
+    x_lot: dict[tuple[str, str, int], cp_model.IntVar] = {}
     y: dict[tuple[str, str, int], cp_model.IntVar] = {}
+    max_lots_ub: dict[tuple[str, str, int], int] = {}
 
     for i in prod_items:
         for l in all_lines:
             if line_stage[l] == typ[i]:
                 for d in days:
-                    x[i, l, d] = model.NewIntVar(0, cap[l], f"x_{i}_{l}_{d}")
+                    if use_time_cap:
+                        day_sec = avail_sec.get((l, d), 0)
+                        ub_lots = day_sec // (sec_per_unit[i] * L) if day_sec > 0 else 0
+                    else:
+                        ub_lots = cap[l] // L
+
+                    if ub_lots <= 0:
+                        # Off-day / zero capacity: skip creating active decision variables
+                        continue
+
+                    max_lots_ub[i, l, d] = ub_lots
+                    x_lot[i, l, d] = model.NewIntVar(0, ub_lots, f"x_{i}_{l}_{d}")
                     y[i, l, d] = model.NewBoolVar(f"y_{i}_{l}_{d}")
-                    # Tight binary setup linking: y = 1 <=> x >= 1
-                    model.Add(x[i, l, d] <= cap[l] * y[i, l, d])
-                    model.Add(x[i, l, d] >= y[i, l, d])
+                    # Tight binary setup linking: y = 1 <=> x_lot >= 1
+                    model.Add(x_lot[i, l, d] <= ub_lots * y[i, l, d])
+                    model.Add(x_lot[i, l, d] >= y[i, l, d])
 
     # (C1) Frozen execution window [0, t0 - 1]
     frozen_shortfall_terms: list[cp_model.LinearExpr] = []
     if t0 > 0 and base_lookup:
-        for (i, l, d), x_var in x.items():
+        for (i, l, d), x_var in x_lot.items():
             if d < t0:
-                b_val = base_lookup.get((i, l, d), 0)
+                b_lots = base_lookup.get((i, l, d), 0) // L
+                b_lots = min(b_lots, max_lots_ub[i, l, d])
                 if strict_freeze:
-                    model.Add(x_var == b_val)
+                    model.Add(x_var == b_lots)
                 else:
                     # Retroactive shock fallback: never exceed baseline and preserve maximum possible starts
-                    model.Add(x_var <= b_val)
-                    frozen_shortfall_terms.append(b_val - x_var)
+                    model.Add(x_var <= b_lots)
+                    frozen_shortfall_terms.append(L * (b_lots - x_var))
 
-    def daily_starts(item_id: str, day: int) -> cp_model.LinearExpr:
-        return sum(x[item_id, l, day] for l in all_lines if (item_id, l, day) in x)
+    def daily_starts_lots(item_id: str, day: int) -> cp_model.LinearExpr | int:
+        vars_d = [x_lot[item_id, l, day] for l in all_lines if (item_id, l, day) in x_lot]
+        return sum(vars_d) if vars_d else 0
 
-    # (C2) Exact integer process yield loss: 100 * g[i, d] <= yield_pct[i] * starts(i, d)
-    # Plus O(H) prefix cumulative variables for fast linear-size BOM and EDF constraints
-    g: dict[tuple[str, int], cp_model.IntVar] = {}
-    cum_s: dict[tuple[str, int], cp_model.IntVar] = {}
-    cum_g: dict[tuple[str, int], cp_model.IntVar] = {}
-    max_stage_cap = {
-        stage: int(lines_df[lines_df["stage"] == stage]["capacity_per_day"].sum())
-        for stage in ("SF", "FG")
-    }
+    # (C2) Exact integer process yield loss in units: 100 * g[i, d] <= yield_pct[i] * L * starts_lots(i, d)
+    # Keeping g[i, d] in exact units eliminates floor-truncation loss when L > 1 while x_lot stays quantized
+    g_u: dict[tuple[str, int], cp_model.IntVar] = {}
+    cum_s_lot: dict[tuple[str, int], cp_model.IntVar] = {}
+    cum_g_u: dict[tuple[str, int], cp_model.IntVar] = {}
+
     for i in prod_items:
-        ub = max_stage_cap[typ[i]]
-        cum_ub = ub * H
+        daily_ub_lots = [
+            sum(max_lots_ub.get((i, l, d), 0) for l in all_lines if line_stage[l] == typ[i])
+            for d in days
+        ]
+        cum_s_ub = max(1, sum(daily_ub_lots))
+        cum_g_ub = max(1, cum_s_ub * L)
         for d in days:
-            d_starts = daily_starts(i, d)
-            g[i, d] = model.NewIntVar(0, ub, f"g_{i}_{d}")
-            model.Add(100 * g[i, d] <= yld[i] * d_starts)
-
-            cum_s[i, d] = model.NewIntVar(0, cum_ub, f"cs_{i}_{d}")
-            cum_g[i, d] = model.NewIntVar(0, cum_ub, f"cg_{i}_{d}")
-            if d == 0:
-                model.Add(cum_s[i, d] == d_starts)
-                model.Add(cum_g[i, d] == g[i, d])
+            d_ub_lots = daily_ub_lots[d]
+            d_starts = daily_starts_lots(i, d)
+            g_u[i, d] = model.NewIntVar(0, d_ub_lots * L, f"g_{i}_{d}")
+            if d_ub_lots == 0:
+                model.Add(g_u[i, d] == 0)
             else:
-                model.Add(cum_s[i, d] == cum_s[i, d - 1] + d_starts)
-                model.Add(cum_g[i, d] == cum_g[i, d - 1] + g[i, d])
+                model.Add(100 * g_u[i, d] <= (yld[i] * L) * d_starts)
 
-    # (C3) Daily line capacity & model changeover losses (intra-day + inter-day switches)
+            cum_s_lot[i, d] = model.NewIntVar(0, cum_s_ub, f"cs_{i}_{d}")
+            cum_g_u[i, d] = model.NewIntVar(0, cum_g_ub, f"cg_{i}_{d}")
+            if d == 0:
+                model.Add(cum_s_lot[i, d] == d_starts)
+                model.Add(cum_g_u[i, d] == g_u[i, d])
+            else:
+                model.Add(cum_s_lot[i, d] == cum_s_lot[i, d - 1] + d_starts)
+                model.Add(cum_g_u[i, d] == cum_g_u[i, d - 1] + g_u[i, d])
+
+    # (C3) Daily line capacity (seconds-based line_calendar or unit-based) & model changeovers
     c_intra: dict[tuple[str, int], cp_model.IntVar] = {}
     c_inter: dict[tuple[str, str, int], cp_model.IntVar] = {}
 
     for l in all_lines:
-        compat_items = [i for i in prod_items if (i, l, 0) in x]
+        stage_items = [i for i in prod_items if line_stage[l] == typ[i]]
         for d in days:
-            c_intra[l, d] = model.NewIntVar(0, max(0, len(compat_items) - 1), f"c_intra_{l}_{d}")
-            model.Add(c_intra[l, d] >= sum(y[i, l, d] for i in compat_items) - 1)
-            model.Add(
-                sum(x[i, l, d] for i in compat_items) + chg_loss[l] * c_intra[l, d] <= cap[l]
-            )
-            if d >= 1:
-                for i in compat_items:
-                    c_inter[i, l, d] = model.NewBoolVar(f"c_inter_{i}_{l}_{d}")
-                    model.Add(c_inter[i, l, d] >= y[i, l, d] - y[i, l, d - 1])
+            active_items_d = [i for i in stage_items if (i, l, d) in x_lot]
+            if not active_items_d:
+                continue
 
-    # Precompute exogenous supply Sup[k, d] in O(H) per item
+            c_intra[l, d] = model.NewIntVar(
+                0, max(0, len(active_items_d) - 1), f"c_intra_{l}_{d}"
+            )
+            model.Add(c_intra[l, d] >= sum(y[i, l, d] for i in active_items_d) - 1)
+
+            if use_time_cap:
+                day_sec = avail_sec[l, d]
+                model.Add(
+                    sum((sec_per_unit[i] * L) * x_lot[i, l, d] for i in active_items_d)
+                    + chg_sec[l] * c_intra[l, d]
+                    <= day_sec
+                )
+            else:
+                model.Add(
+                    L * sum(x_lot[i, l, d] for i in active_items_d)
+                    + chg_loss[l] * c_intra[l, d]
+                    <= cap[l]
+                )
+
+            if d >= 1:
+                for i in active_items_d:
+                    prev_y = y.get((i, l, d - 1), 0)
+                    c_inter[i, l, d] = model.NewBoolVar(f"c_inter_{i}_{l}_{d}")
+                    model.Add(c_inter[i, l, d] >= y[i, l, d] - prev_y)
+
+    # Precompute exogenous supply Sup[k, d] in O(H) per item (in exact units)
     exo_supply: dict[str, list[int]] = {}
     for item_id in info.index:
         k = str(item_id)
@@ -457,13 +650,13 @@ def solve_cpsat_schedule(
             sup_list.append(running)
         exo_supply[k] = sup_list
 
-    def cum_good(item_id: str, upto_day: int) -> cp_model.IntVar | int:
+    def cum_good_units(item_id: str, upto_day: int) -> cp_model.IntVar | int:
         if upto_day < 0:
             return 0
         clipped = min(upto_day, H - 1)
-        return cum_g[item_id, clipped]
+        return cum_g_u[item_id, clipped]
 
-    # (C4) Shared-BOM raw material & lagged SF -> FG inventory conservation (O(H) sparse)
+    # (C4) Shared-BOM raw material & lagged SF -> FG inventory conservation (O(H) sparse, exact in units)
     for child_id in bom_df["child_id"].unique():
         child_id = str(child_id)
         parents = [
@@ -472,14 +665,14 @@ def solve_cpsat_schedule(
         ]
         sup_series = exo_supply.get(child_id, [oh.get(child_id, 0)] * H)
         for d in days:
-            cum_consumed = sum(q_per * cum_s[p_id, d] for p_id, q_per in parents)
+            cum_consumed = L * sum(q_per * cum_s_lot[p_id, d] for p_id, q_per in parents)
             sup = sup_series[d]
             if typ[child_id] == "SF":
-                model.Add(cum_consumed <= sup + cum_good(child_id, d - lag[child_id]))
+                model.Add(cum_consumed <= sup + cum_good_units(child_id, d - lag[child_id]))
             else:
                 model.Add(cum_consumed <= sup)
 
-    # (C5) EDF cumulative order fulfillment & total horizon demand cap
+    # (C5) EDF cumulative order fulfillment against effective_assembly_due_day (7-day QC + customs buffer)
     ot: dict[str, cp_model.IntVar] = {}
     fill: dict[str, cp_model.IntVar] = {}
     for r in orders_df.itertuples(index=False):
@@ -493,20 +686,26 @@ def solve_cpsat_schedule(
         f_orders = orders_df[orders_df["fg_id"] == f]
         if f_orders.empty:
             for d in days:
-                model.Add(daily_starts(f, d) == 0)
+                ds_f = daily_starts_lots(f, d)
+                if not isinstance(ds_f, int):
+                    model.Add(ds_f == 0)
             continue
 
-        for due_cut in sorted(f_orders["due_day"].astype(int).unique()):
-            eligible_oids = [str(oid) for oid in f_orders[f_orders["due_day"] <= due_cut]["order_id"]]
+        for eff_cut in sorted(f_orders["eff_due_day"].astype(int).unique()):
+            eligible_oids = [
+                str(oid) for oid in f_orders[f_orders["eff_due_day"] <= eff_cut]["order_id"]
+            ]
             model.Add(
-                sum(ot[oid] for oid in eligible_oids) <= oh.get(f, 0) + cum_good(f, due_cut)
+                sum(ot[oid] for oid in eligible_oids) <= oh.get(f, 0) + cum_good_units(f, eff_cut)
             )
 
         all_f_oids = [str(oid) for oid in f_orders["order_id"]]
         total_f_demand = int(f_orders["qty"].sum())
-        model.Add(sum(fill[oid] for oid in all_f_oids) <= oh.get(f, 0) + cum_good(f, H - 1))
-        # Cap total FG completions at total demand + minimal integer yield rounding margin
-        model.Add(oh.get(f, 0) + cum_good(f, H - 1) <= max(oh.get(f, 0), total_f_demand + 5))
+        model.Add(sum(fill[oid] for oid in all_f_oids) <= oh.get(f, 0) + cum_good_units(f, H - 1))
+        # Cap total FG completions at total demand + 1 lot rounding margin
+        model.Add(
+            oh.get(f, 0) + cum_good_units(f, H - 1) <= max(oh.get(f, 0), total_f_demand + L + 5)
+        )
 
     # (C6) Soft ODM epsilon-fairness per customer tier (non-negative slack guarantees feasibility)
     s_tier: dict[str, cp_model.IntVar] = {}
@@ -520,15 +719,15 @@ def solve_cpsat_schedule(
         model.Add(sum(ot[oid] for oid in tier_oids) + s_tier[tier_str] >= min_required_units)
 
     # (C7) Schedule Stability (anti-nervousness) penalty over active window [t0, H - 1]
-    delta_terms: list[cp_model.IntVar] = []
+    delta_terms: list[cp_model.LinearExpr] = []
     if base_lookup:
-        for (i, l, d), x_var in x.items():
+        for (i, l, d), x_var in x_lot.items():
             if d >= t0:
-                b_val = base_lookup.get((i, l, d), 0)
-                dev = model.NewIntVar(0, cap[l], f"delta_{i}_{l}_{d}")
-                model.Add(dev >= x_var - b_val)
-                model.Add(dev >= b_val - x_var)
-                delta_terms.append(dev)
+                b_lots = min(max_lots_ub[i, l, d], base_lookup.get((i, l, d), 0) // L)
+                dev = model.NewIntVar(0, max_lots_ub[i, l, d], f"delta_{i}_{l}_{d}")
+                model.Add(dev >= x_var - b_lots)
+                model.Add(dev >= b_lots - x_var)
+                delta_terms.append(L * dev)
 
     # Multi-objective weighted sum
     shortage_expr_terms = []
@@ -548,7 +747,7 @@ def solve_cpsat_schedule(
         + 10 * sum(c_inter.values())
     )
     stability_expr = weights.w_stab * sum(delta_terms) if delta_terms else 0
-    wip_tiebreak_expr = weights.w_wip * sum(g.values())
+    wip_tiebreak_expr = weights.w_wip * sum(g_u.values())
     frozen_guard_expr = 50000 * sum(frozen_shortfall_terms) if frozen_shortfall_terms else 0
 
     model.Minimize(
@@ -561,68 +760,128 @@ def solve_cpsat_schedule(
         + frozen_guard_expr
     )
 
-    if warm_start_schedule_df is not None and not warm_start_schedule_df.empty:
-        ws_lookup = _extract_baseline_lookup(warm_start_schedule_df)
-        y_hint: dict[tuple[str, str, int], int] = {}
-        for (i, l, d), x_var in x.items():
-            h_val = min(cap[l], ws_lookup.get((i, l, d), 0))
-            y_val = 1 if h_val > 0 else 0
-            y_hint[i, l, d] = y_val
-            model.AddHint(x_var, h_val)
-            model.AddHint(y[i, l, d], y_val)
+    # Auto-generate an L-quantized feasible EDF warm-start on long horizons (H > 35) when none provided
+    effective_warm_start_df = warm_start_schedule_df
+    if (
+        effective_warm_start_df is None
+        and L > 1
+        and H > 35
+        and baseline_schedule_df is None
+    ):
+        from src.solver.baselines import _run_greedy_two_stage_dispatcher
 
-        cum_g_hint: dict[tuple[str, int], int] = {}
-        for i in prod_items:
-            run_s = 0
-            run_g = 0
-            for d in days:
-                ds = sum(min(cap[l], ws_lookup.get((i, l, d), 0)) for l in all_lines if (i, l, d) in x)
-                dg = (yld[i] * ds) // 100
-                run_s += ds
-                run_g += dg
-                cum_g_hint[i, d] = run_g
-                model.AddHint(g[i, d], dg)
-                model.AddHint(cum_s[i, d], run_s)
-                model.AddHint(cum_g[i, d], run_g)
+        ws_orders = orders_df.sort_values(
+            by=["eff_due_day", "priority_weight", "order_id"],
+            ascending=[True, False, True],
+        ).reset_index(drop=True)
+        ws_res = _run_greedy_two_stage_dispatcher(
+            bundle=bundle,
+            sorted_orders=ws_orders,
+            scenario_name="Internal EDF Warm-Start",
+            short_code="WarmStart",
+            po_predictions=raw_po_df,
+            arrival_mode=weights.arrival_mode,
+            t0=t0,
+            horizon_days=H,
+            disruption_delays=disruption_delays,
+            use_effective_due=True,
+            lot_size=L,
+        )
+        effective_warm_start_df = ws_res.schedule_df
 
-        for l in all_lines:
-            compat_items = [i for i in prod_items if (i, l, 0) in x]
-            for d in days:
-                active_cnt = sum(y_hint[i, l, d] for i in compat_items)
-                model.AddHint(c_intra[l, d], max(0, active_cnt - 1))
+    # Apply complete warm-start hint only when hint is unit-compatible with L
+    if effective_warm_start_df is not None and not effective_warm_start_df.empty:
+        ws_lookup = _extract_baseline_lookup(effective_warm_start_df)
+        hint_compatible = L == 1 or all(v % L == 0 for v in ws_lookup.values())
+        if hint_compatible:
+            y_hint: dict[tuple[str, str, int], int] = {}
+            for (i, l, d), x_var in x_lot.items():
+                h_lot = min(max_lots_ub[i, l, d], ws_lookup.get((i, l, d), 0) // L)
+                y_val = 1 if h_lot > 0 else 0
+                y_hint[i, l, d] = y_val
+                model.AddHint(x_var, h_lot)
+                model.AddHint(y[i, l, d], y_val)
+
+            cum_g_hint_u: dict[tuple[str, int], int] = {}
+            for i in prod_items:
+                run_s_l = 0
+                run_g_u = 0
+                for d in days:
+                    ds_l = sum(
+                        min(max_lots_ub[i, l, d], ws_lookup.get((i, l, d), 0) // L)
+                        for l in all_lines
+                        if (i, l, d) in x_lot
+                    )
+                    dg_u = (yld[i] * L * ds_l) // 100
+                    run_s_l += ds_l
+                    run_g_u += dg_u
+                    cum_g_hint_u[i, d] = run_g_u
+                    model.AddHint(g_u[i, d], dg_u)
+                    model.AddHint(cum_s_lot[i, d], run_s_l)
+                    model.AddHint(cum_g_u[i, d], run_g_u)
+
+            for (l, d), ci_var in c_intra.items():
+                stage_items = [i for i in prod_items if (i, l, d) in x_lot]
+                active_cnt = sum(y_hint[i, l, d] for i in stage_items)
+                model.AddHint(ci_var, max(0, active_cnt - 1))
                 if d >= 1:
-                    for i in compat_items:
-                        model.AddHint(c_inter[i, l, d], max(0, y_hint[i, l, d] - y_hint[i, l, d - 1]))
+                    for i in stage_items:
+                        if (i, l, d) in c_inter:
+                            model.AddHint(
+                                c_inter[i, l, d],
+                                max(0, y_hint[i, l, d] - y_hint.get((i, l, d - 1), 0)),
+                            )
 
-        # Hint EDF order fulfillment (ot, fill) and fairness slacks (s_tier)
-        ot_hint: dict[str, int] = {}
-        fg_ot_used: dict[str, int] = {}
-        fg_fill_used: dict[str, int] = {}
-        for r in orders_df.sort_values(["due_day", "priority_weight", "order_id"], ascending=[True, False, True]).itertuples(index=False):
-            oid = str(r.order_id)
-            f = str(r.fg_id)
-            qty_o = int(r.qty)
-            due_d = min(int(r.due_day), H - 1)
-            avail_due = oh.get(f, 0) + (cum_g_hint.get((f, due_d), 0) if due_d >= 0 else 0)
-            ot_v = min(qty_o, max(0, avail_due - fg_ot_used.get(f, 0)))
-            fg_ot_used[f] = fg_ot_used.get(f, 0) + ot_v
-            avail_end = oh.get(f, 0) + cum_g_hint.get((f, H - 1), 0)
-            fill_v = max(ot_v, min(qty_o, max(0, avail_end - fg_fill_used.get(f, 0))))
-            fg_fill_used[f] = fg_fill_used.get(f, 0) + fill_v
-            ot_hint[oid] = ot_v
-            model.AddHint(ot[oid], ot_v)
-            model.AddHint(fill[oid], fill_v)
+            ot_hint: dict[str, int] = {}
+            fg_ot_used: dict[str, int] = {}
+            sorted_ord_rows = list(
+                orders_df.sort_values(
+                    ["eff_due_day", "priority_weight", "order_id"],
+                    ascending=[True, False, True],
+                ).itertuples(index=False)
+            )
+            # Pass 1: allocate on-time fulfillment ot_hint
+            for r in sorted_ord_rows:
+                oid = str(r.order_id)
+                f = str(r.fg_id)
+                qty_o = int(r.qty)
+                eff_d = min(int(r.eff_due_day), H - 1)
+                avail_due = oh.get(f, 0) + (cum_g_hint_u.get((f, eff_d), 0) if eff_d >= 0 else 0)
+                ot_v = min(qty_o, max(0, avail_due - fg_ot_used.get(f, 0)))
+                fg_ot_used[f] = fg_ot_used.get(f, 0) + ot_v
+                ot_hint[oid] = ot_v
+                model.AddHint(ot[oid], ot_v)
 
-        for tier, grp in orders_df.groupby("customer_tier"):
-            tier_str = str(tier)
-            alpha_c = float(grp["min_fill_rate"].iloc[0])
-            min_req = int(math.ceil(alpha_c * int(grp["qty"].sum())))
-            achieved = sum(ot_hint.get(str(oid), 0) for oid in grp["order_id"])
-            model.AddHint(s_tier[tier_str], max(0, min_req - achieved))
+            # Pass 2: allocate remaining horizon FG supply to fill_hint without exceeding avail_end
+            fg_rem_fill: dict[str, int] = {
+                f: max(0, oh.get(f, 0) + cum_g_hint_u.get((f, H - 1), 0) - fg_ot_used.get(f, 0))
+                for f in fg_items
+            }
+            for r in sorted_ord_rows:
+                oid = str(r.order_id)
+                f = str(r.fg_id)
+                qty_o = int(r.qty)
+                ot_v = ot_hint[oid]
+                extra = min(qty_o - ot_v, fg_rem_fill.get(f, 0))
+                fg_rem_fill[f] = fg_rem_fill.get(f, 0) - extra
+                model.AddHint(fill[oid], ot_v + extra)
+
+            for tier, grp in orders_df.groupby("customer_tier"):
+                tier_str = str(tier)
+                alpha_c = float(grp["min_fill_rate"].iloc[0])
+                min_req = int(math.ceil(alpha_c * int(grp["qty"].sum())))
+                achieved = sum(ot_hint.get(str(oid), 0) for oid in grp["order_id"])
+                model.AddHint(s_tier[tier_str], max(0, min_req - achieved))
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = max_time_in_seconds
-    solver.parameters.relative_gap_limit = 0.005
+    build_elapsed = time.perf_counter() - start_wall
+    if max_time_in_seconds >= 2.0:
+        deduct = min(build_elapsed, max_time_in_seconds * 0.25)
+        remaining_budget = max(1.5, max_time_in_seconds - deduct - 0.05)
+    else:
+        remaining_budget = max(0.5, max_time_in_seconds - min(build_elapsed, max_time_in_seconds * 0.20))
+    solver.parameters.max_time_in_seconds = remaining_budget
+    solver.parameters.relative_gap_limit = float(relative_gap_limit)
     solver.parameters.num_workers = num_workers
     solver.parameters.random_seed = 2027
 
@@ -640,31 +899,36 @@ def solve_cpsat_schedule(
 
     rows = []
     if raw_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        for (i, l, d), x_var in x.items():
-            s_val = int(solver.Value(x_var))
-            if s_val > 0:
-                # Apportion good output proportionally across lines running item i on day d
-                tot_starts_id = sum(
-                    int(solver.Value(x[i, ll, d])) for ll in all_lines if (i, ll, d) in x
-                )
-                tot_good_id = int(solver.Value(g[i, d]))
-                line_good = (
-                    int(round(tot_good_id * s_val / tot_starts_id))
-                    if tot_starts_id > 0
-                    else 0
-                )
-                rows.append(
-                    {
-                        "day": d,
-                        "line_id": l,
-                        "stage": line_stage[l],
-                        "item_id": i,
-                        "start_qty": s_val,
-                        "good_qty": line_good,
-                    }
-                )
+        # First collect unscaled start quantities per (i, l, d)
+        starts_units_map: dict[tuple[str, str, int], int] = {}
+        tot_starts_by_id: dict[tuple[str, int], int] = {}
+        for (i, l, d), x_var in x_lot.items():
+            lots_val = int(solver.Value(x_var))
+            if lots_val > 0:
+                s_units = L * lots_val
+                starts_units_map[i, l, d] = s_units
+                tot_starts_by_id[i, d] = tot_starts_by_id.get((i, d), 0) + s_units
 
-        # Reconcile exact daily good_qty sum per (item_id, day) after proportional split
+        # Compute exact unscaled daily good_qty = (yld * tot_starts_units) // 100 >= L * g_lot
+        exact_good_by_id: dict[tuple[str, int], int] = {
+            (i, d): (yld[i] * tot_s) // 100 for (i, d), tot_s in tot_starts_by_id.items()
+        }
+
+        for (i, l, d), s_val in starts_units_map.items():
+            tot_s = tot_starts_by_id[i, d]
+            tot_g = exact_good_by_id[i, d]
+            line_good = int(round(tot_g * s_val / tot_s)) if tot_s > 0 else 0
+            rows.append(
+                {
+                    "day": d,
+                    "line_id": l,
+                    "stage": line_stage[l],
+                    "item_id": i,
+                    "start_qty": s_val,
+                    "good_qty": line_good,
+                }
+            )
+
         sched_df = pd.DataFrame(
             rows, columns=["day", "line_id", "stage", "item_id", "start_qty", "good_qty"]
         )
@@ -673,7 +937,7 @@ def solve_cpsat_schedule(
                 drop=True
             )
             for (i, d), grp in sched_df.groupby(["item_id", "day"]):
-                exact_good = int(solver.Value(g[str(i), int(d)]))
+                exact_good = exact_good_by_id[str(i), int(d)]
                 diff = exact_good - int(grp["good_qty"].sum())
                 if diff != 0:
                     first_idx = grp.index[0]
@@ -699,6 +963,8 @@ def solve_cpsat_schedule(
         runtime_sec=round(elapsed, 3),
         fairness_slacks=slacks_out,
         objective_value=obj_val,
+        lot_size=L,
+        capacity_mode=capacity_mode,
     )
 
 

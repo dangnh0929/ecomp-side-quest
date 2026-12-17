@@ -21,6 +21,8 @@ from src.solver.cpsat_rescheduler import (
     ScheduleResult,
     _extract_baseline_lookup,
     _is_frozen_window_material_feasible,
+    build_time_capacity_lookup,
+    compute_effective_due_series,
     compute_effective_po_arrivals,
     solve_cpsat_schedule,
 )
@@ -37,6 +39,8 @@ def _run_greedy_two_stage_dispatcher(
     horizon_days: int | None = None,
     baseline_schedule_df: pd.DataFrame | None = None,
     disruption_delays: dict[str, int] | None = None,
+    use_effective_due: bool = True,
+    lot_size: int = 1,
 ) -> ScheduleResult:
     """Order-driven greedy two-stage shop-floor dispatcher preserving strict feasibility."""
     start_wall = time.perf_counter()
@@ -66,6 +70,8 @@ def _run_greedy_two_stage_dispatcher(
     cap = dict(zip(lines_df["line_id"], lines_df["capacity_per_day"].astype(int)))
     chg_loss = dict(zip(lines_df["line_id"], lines_df["changeover_loss_units"].astype(int)))
     line_stage = dict(zip(lines_df["line_id"], lines_df["stage"].astype(str)))
+    use_time_cap, avail_sec, sec_per_unit, chg_sec = build_time_capacity_lookup(bundle, H)
+    capacity_mode = "seconds" if use_time_cap else "unit"
 
     lines_by_stage = {
         stage: [str(l) for l in lines_df[lines_df["stage"] == stage]["line_id"].tolist()]
@@ -154,11 +160,18 @@ def _run_greedy_two_stage_dispatcher(
     def max_line_add(item_id: str, line_id: str, day: int) -> int:
         compat = [i for i in prod_items if typ[i] == line_stage[line_id]]
         active = [i for i in compat if starts[i, line_id, day] > 0]
-        used = sum(starts[i, line_id, day] for i in compat)
         if item_id in active:
             intra_c = max(0, len(active) - 1)
         else:
             intra_c = len(active)  # 0 if empty, >=1 if adding another model
+        if use_time_cap:
+            day_sec = avail_sec.get((line_id, day), 0)
+            if day_sec <= 0:
+                return 0
+            used_sec = sum(starts[i, line_id, day] * sec_per_unit[i] for i in compat)
+            rem_sec = max(0, day_sec - used_sec - chg_sec[line_id] * intra_c)
+            return rem_sec // sec_per_unit[item_id] if sec_per_unit[item_id] > 0 else 0
+        used = sum(starts[i, line_id, day] for i in compat)
         return max(0, cap[line_id] - used - chg_loss[line_id] * intra_c)
 
     def max_mat_add(parent_id: str, day: int) -> int:
@@ -178,6 +191,8 @@ def _run_greedy_two_stage_dispatcher(
             bound = min(bound, max(0, min_slack // q_per))
         return bound
 
+    L = max(1, int(lot_size))
+
     def schedule_item_by_cutoff(item_id: str, target_good_add: int, latest_day: int) -> int:
         """Greedily schedule starts of ``item_id`` across [t0, latest_day] to yield ``target_good_add``."""
         if target_good_add <= 0 or latest_day < t0:
@@ -190,6 +205,8 @@ def _run_greedy_two_stage_dispatcher(
             if still_needed_good <= 0:
                 break
             needed_starts = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+            if L > 1:
+                needed_starts = int(math.ceil(needed_starts / L)) * L
 
             # Prefer lines already set up for item_id on day d, then lines with most free capacity
             ordered_lines = sorted(
@@ -200,16 +217,17 @@ def _run_greedy_two_stage_dispatcher(
             for l in ordered_lines:
                 if needed_starts <= 0:
                     break
-                add_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
+                raw_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
+                add_cap = (raw_cap // L) * L if L > 1 else raw_cap
                 if add_cap > 0:
                     delta_g = _record_start_delta(item_id, l, d, add_cap)
                     achieved_good += delta_g
                     still_needed_good = target_good_add - achieved_good
-                    needed_starts = (
-                        int(math.ceil(100.0 * still_needed_good / yld[item_id]))
-                        if still_needed_good > 0
-                        else 0
-                    )
+                    if still_needed_good > 0:
+                        ns = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+                        needed_starts = int(math.ceil(ns / L)) * L if L > 1 else ns
+                    else:
+                        needed_starts = 0
         return achieved_good
 
     # Track unallocated FG inventory (on-hand + already produced good FG)
@@ -217,10 +235,20 @@ def _run_greedy_two_stage_dispatcher(
         str(i): 0 for i in prod_items if typ[i] == "FG"
     }
 
-    for r in sorted_orders.itertuples(index=False):
+    sorted_orders_exec = sorted_orders.copy()
+    if use_effective_due:
+        sorted_orders_exec["target_due_day"] = compute_effective_due_series(sorted_orders_exec)
+    else:
+        sorted_orders_exec["target_due_day"] = (
+            sorted_orders_exec["etd_day"].astype(int)
+            if "etd_day" in sorted_orders_exec.columns
+            else sorted_orders_exec["due_day"].astype(int)
+        )
+
+    for r in sorted_orders_exec.itertuples(index=False):
         f_id = str(r.fg_id)
         qty_o = int(r.qty)
-        due_d = min(int(r.due_day), H - 1)
+        due_d = min(int(r.target_due_day), H - 1)
 
         # Two passes: first try to complete on or before due_day, then late days up to H - 1
         for cutoff_day in (due_d, H - 1):
@@ -298,6 +326,8 @@ def _run_greedy_two_stage_dispatcher(
         schedule_df=sched_df,
         effective_po_df=eff_po_df,
         runtime_sec=round(elapsed, 3),
+        lot_size=L,
+        capacity_mode=capacity_mode,
     )
 
 

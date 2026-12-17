@@ -15,7 +15,12 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from src.solver.cpsat_rescheduler import ODMDataBundle, ScheduleResult
+from src.solver.cpsat_rescheduler import (
+    ODMDataBundle,
+    ScheduleResult,
+    build_time_capacity_lookup,
+    compute_effective_due_series,
+)
 
 
 @dataclass
@@ -61,6 +66,7 @@ def simulate_realized_execution(
     cap = dict(zip(lines_df["line_id"], lines_df["capacity_per_day"].astype(int)))
     chg_loss = dict(zip(lines_df["line_id"], lines_df["changeover_loss_units"].astype(int)))
     line_stage = dict(zip(lines_df["line_id"], lines_df["stage"].astype(str)))
+    use_time_cap, avail_sec, sec_per_unit, chg_sec = build_time_capacity_lookup(bundle, H)
 
     bom_children: dict[str, list[tuple[str, int]]] = {}
     bom_parents: dict[str, list[tuple[str, int]]] = {}
@@ -130,10 +136,16 @@ def simulate_realized_execution(
 
                 active_count = 0
                 used_on_line = 0
+                used_sec_on_line = 0
+                day_sec = avail_sec.get((l, d), 0) if use_time_cap else 0
                 for i, req_qty in candidates:
                     # Check line capacity after intra-day changeover loss
                     next_chg_count = active_count  # 0 for 1st item, 1 for 2nd item, etc.
-                    line_rem = max(0, cap[l] - used_on_line - chg_loss[l] * next_chg_count)
+                    if use_time_cap:
+                        rem_sec = max(0, day_sec - used_sec_on_line - chg_sec[l] * next_chg_count)
+                        line_rem = rem_sec // sec_per_unit[i] if sec_per_unit[i] > 0 else 0
+                    else:
+                        line_rem = max(0, cap[l] - used_on_line - chg_loss[l] * next_chg_count)
                     mat_rem = req_qty
                     for c_id, q_per in bom_children.get(i, []):
                         mat_rem = min(mat_rem, avail_child_on_day(c_id, d) // q_per)
@@ -142,6 +154,8 @@ def simulate_realized_execution(
                     if run_qty > 0:
                         actual_starts[i, l, d] = run_qty
                         used_on_line += run_qty
+                        if use_time_cap:
+                            used_sec_on_line += run_qty * sec_per_unit[i]
                         active_count += 1
                     backlog[i, l] = req_qty - run_qty
 
@@ -227,14 +241,16 @@ def evaluate_schedule(
         good_by_id_day[i, d] = good_by_id_day.get((i, d), 0) + g_q
         starts_by_ild[i, l, d] = starts_by_ild.get((i, l, d), 0) + s_q
 
-    # 1 & 2. EDF Order Fulfillment, Tier OTD%, and SLA Late-Penalty Cost ($)
-    # Within each FG SKU, allocate cumulative good output in EDF + priority order
+    # 1 & 2. EDF Order Fulfillment (against effective_assembly_due_day), Tier OTD%, and SLA Cost ($)
+    # Within each FG SKU, allocate cumulative good output in effective-EDF + priority order
     order_rows = []
     fg_shipped_on_time: dict[str, int] = {}
     fg_shipped_total: dict[str, int] = {}
 
-    sorted_orders = orders_df.sort_values(
-        by=["due_day", "priority_weight", "late_penalty_per_unit", "order_id"],
+    orders_eval = orders_df.copy()
+    orders_eval["eff_due_day"] = compute_effective_due_series(orders_eval)
+    sorted_orders = orders_eval.sort_values(
+        by=["eff_due_day", "priority_weight", "late_penalty_per_unit", "order_id"],
         ascending=[True, False, False, True],
     )
 
@@ -242,9 +258,13 @@ def evaluate_schedule(
         oid = str(r.order_id)
         f = str(r.fg_id)
         qty_o = int(r.qty)
-        due_d = min(int(r.due_day), H - 1)
+        raw_due = int(getattr(r, "etd_day", r.due_day))
+        test_days = int(getattr(r, "testing_lead_days", 0))
+        customs_days = int(getattr(r, "customs_lead_days", 0))
+        eff_due_raw = int(r.eff_due_day)
+        eff_due_d = min(eff_due_raw, H - 1)
 
-        cum_good_due = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(due_d + 1))
+        cum_good_due = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(eff_due_d + 1))
         rem_due = max(0, cum_good_due - fg_shipped_on_time.get(f, 0))
         ot_units = min(qty_o, rem_due)
         fg_shipped_on_time[f] = fg_shipped_on_time.get(f, 0) + ot_units
@@ -265,7 +285,11 @@ def evaluate_schedule(
                 "customer_tier": str(r.customer_tier),
                 "fg_id": f,
                 "qty": qty_o,
-                "due_day": int(r.due_day),
+                "due_day": raw_due,
+                "raw_delivery_due_day": raw_due,
+                "testing_lead_days": test_days,
+                "customs_lead_days": customs_days,
+                "effective_assembly_due_day": eff_due_raw,
                 "on_time_units": ot_units,
                 "late_or_unfilled_units": short_on_time,
                 "horizon_filled_units": fill_units,

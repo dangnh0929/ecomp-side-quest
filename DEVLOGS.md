@@ -49,8 +49,22 @@ Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concret
 
 ## 3. Chronological Development History
 
+### `[2026-12-17]` — Day 2 Complete: Auto Lot-Scaling, Seconds-Based `line_calendar` Capacity & 7-Day Pre-Delivery Buffers
+- **Branch / Commit:** `ai_system` *(builds on Day 1 commit `53eae64`; uncommitted — ready for review/commit)*
+- **Files Touched:** `src/solver/cpsat_rescheduler.py`, `src/solver/baselines.py`, `src/kpi/evaluator.py`, `src/solver/service.py`, `tests/test_day2_scaling_and_buffers.py` *(new)*, `docs/contracts/sample_reschedule_data2.json`, `docs/contracts/sample_reschedule_v1.json`, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
+- **What Changed:**
+  - **Auto Lot-Scaling with Exact Conservation (`cpsat_rescheduler.py`):** Added `select_auto_lot_size()` scaling off monthly order volume (`< 20k -> L=1`, `20k–80k -> up to L=50`, `>= 80k -> L=100`, capped at `<= min_fg_line_cap // 10` so single-shift lines keep `< 10%` quantization loss). Kept decision variables `x_lot[i,l,d]` in integer lots while tracking `g_u[i,d]`, `ot[oid]`, `fill[oid]`, and BOM conservation in exact units — eliminating integer yield floor-truncation loss and guaranteeing zero BOM/yield/capacity violations after unscaling.
+  - **Seconds-Based `line_calendar` Capacity & Off-Days (`cpsat_rescheduler.py`, `baselines.py`, `evaluator.py`):** Added `build_time_capacity_lookup()` honoring `sec_per_unit * starts + changeover_min * 60 * c_intra <= available_sec[line, day]` and skipping variable creation on `0`-sec off-days (Sundays/holidays), with seamless fallback to unit-based `capacity_per_day` on legacy CSVs.
+  - **7-Day QC Testing & Customs Pre-Delivery Buffers (`cpsat_rescheduler.py`, `evaluator.py`, `baselines.py`, `service.py`):** Added `compute_effective_due_series()` enforcing $D^{\text{eff}}_o = \max(0, \text{due\_day}_o - \text{testing\_lead\_days}_o - \text{customs\_lead\_days}_o)$ in constraint `(C5)` and `evaluate_schedule()`, exposing `raw_delivery_due_day`, `testing_lead_days`, `customs_lead_days`, and `effective_assembly_due_day` in `order_fulfillment_df` while keeping `SAP Static` on raw delivery deadlines (`use_effective_due=False`).
+  - **Two-Pass `fill_hint` Feasibility Fix:** Fixed warm-start `fill_hint` allocation so horizon slack is distributed after reserving all `ot_hint`, guaranteeing 100% feasible warm-starts at `t=0` across `data_2` with active material delay updates.
+  - **Day 2 Test Suite & Contract Refresh:** Created `tests/test_day2_scaling_and_buffers.py` covering auto lot-size selection, `data_2` seconds/off-day/BOM conservation, 7-day QC + customs buffer enforcement, and a synthetic `110,000`-unit/month 30-day stress benchmark; refreshed `docs/contracts/` sample JSON payloads.
+- **Verification & Runtime:**
+  - Command: `conda deactivate; .\.venv\Scripts\python.exe -m pytest tests/ -v`
+  - Result / Solve Time: **16/16 tests passed** (`136.07s` total including Streamlit AppTest). `110k/month` benchmark (`lot_size=100`, `num_workers=8`, `relative_gap_limit=0.01`): `Option A` `OPTIMAL` in `2.47s`, `Option B` `OPTIMAL` in `3.73s`, `Option C` `FEASIBLE` in `3.99s` (all `100.0%` OTD, `\$0.00` SLA penalty). 84-day `data_2` (`lot_size=10`, seconds mode): `FEASIBLE` in `3.84s` with `0` off-day/seconds/BOM violations.
+- **Next Step:** Day 3 (`Dec 18`): Upgrade CP-SAT objective to explicit monetary cost minimization (`cost_per_changeover_usd` / `~17,000` switch cost + SLA late penalty + holding cost), build `src/solver/negotiation.py` (`recommend_deadline_negotiations()` + weight/extension what-if), and re-tune `Option A/B/C` presets.
+
 ### `[2026-12-16]` — Day 1 Complete: `data_2/` Excel Adapter, Stateless JSON Service API & Frozen M2 Contracts
-- **Branch / Commit:** `ai_system` *(uncommitted — ready for review/commit)*
+- **Branch / Commit:** `ai_system` (`53eae64`)
 - **Files Touched:** `requirements.txt`, `src/solver/data2_loader.py` *(new)*, `src/solver/cpsat_rescheduler.py`, `src/solver/baselines.py`, `src/kpi/evaluator.py`, `src/solver/service.py` *(new)*, `docs/contracts/API_CONTRACT_V2.md` *(new)*, `docs/contracts/sample_reschedule_data2.json` *(new)*, `docs/contracts/sample_daily_summary_data2.json` *(new)*, `docs/contracts/sample_reschedule_v1.json` *(new)*, `tests/test_data2_and_service.py` *(new)*, `tests/test_feasibility.py`, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
 - **What Changed:**
   - Created and switched to isolated branch `ai_system`, added `openpyxl>=3.1.0` to `requirements.txt`, and installed it into `.venv`.
