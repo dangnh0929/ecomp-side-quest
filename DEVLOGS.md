@@ -1,0 +1,108 @@
+# DEVLOGS.md — Engineering Log & Codebase Migration Ledger (`AI_SYSTEM`)
+
+> **Project:** AI-Enabled Dynamic Two-Stage Production Rescheduling & Shared-BOM Allocation DSS (`ecomp2027`)  
+> **Active Role Focus:** **AI System Lead (`AI_SYSTEM`)** — see [`docs/plans/PLAN_AI_SYSTEM.md`](docs/plans/PLAN_AI_SYSTEM.md)  
+> **Git Workflow:** Baseline sits on `main`. All `AI_SYSTEM` development MUST run on branch **`ai_system`** (`conda deactivate; git checkout -b ai_system`).  
+> **Official Data Directory:** `data_2/` *(4 Excel workbooks; currently **sample synthetic test data** provided by Data Lead M1 for integration testing)*.
+
+---
+
+## 1. Current Codebase Audit (`As of 2026-12-16` — Legacy v0.1 vs. Target v2.0)
+
+### 1.1. Why a Refactor Is Required
+The existing Python modules in `src/`, `app.py`, `tests/`, and `data/odm_tv_v1/` were implemented on `2026-12-04` under an **older preliminary plan (`MVP v0.1`)**. Following the `2026-12-10` SAP workflow alignment (`docs/draft_conversation.md`), the 3-member team split (`Data`, `Web Frontend/Backend`, `AI System`), and the arrival of the official 4-workbook test schema in **`data_2/`**, the `AI_SYSTEM` layer must be migrated on the `ai_system` branch.
+
+### 1.2. Module-by-Module Gap Matrix
+
+| Module / File | Current State in Repo (Legacy Plan v0.1) | Target State on `ai_system` Branch (Plan v2.0 + `data_2/`) | Action Scope |
+| :--- | :--- | :--- | :--- |
+| **`requirements.txt`** | `ortools`, `pandas`, `numpy`, `scikit-learn`, `lightgbm`, `streamlit`, `plotly`, `pytest` *(missing Excel engine)*. | Add **`openpyxl>=3.1.0`** so `pandas.read_excel()` can ingest `data_2/*.xlsx` natively inside `.venv`. | **`AI_SYSTEM`** |
+| **Data Loader (`src/solver/`)** | `load_odm_bundle("data/odm_tv_v1")` reads 6 flat CSVs (`items`, `bom`, `lines`, `orders`, `po_arrivals`, `supplier_history`). | New **`data_2/` Excel Adapter** parsing `input_context.xlsx`, `input_orders.xlsx`, `input_production.xlsx`, and `input_materials.xlsx` dynamically (converting Excel serial dates relative to `planning_start_date`, normalizing Unicode status/segment strings, and remaining scale-agnostic as M1 expands sample data). | **`AI_SYSTEM`** |
+| **`src/solver/cpsat_rescheduler.py`** | Unit-based daily capacity (`capacity_per_day`), unit changeover loss (`changeover_loss_units`), raw `due_day`, abstract dimensionless weights (`w_short, w_chg, w_fair, w_stab`). | **Time- & Cost-Driven v2.0 CP-SAT:**<br>1. Seconds-based capacity (`sec_per_unit * starts + changeover_min * 60 * switches <= line_calendar.available_sec`, honoring `0`-sec off-days).<br>2. Pre-delivery buffers (`ready_by_day` vs. `etd_day` incorporating `pre_ship_test_days` [e.g. 7d] & `customs_days`) + split `shipments` / `partial_allowed`.<br>3. Explicit monetary cost minimization (`cost_per_changeover_usd` / switching cost + `penalty_usd_unit_day` late cost + `holding_usd_day` + air/sea or stability trade-offs).<br>4. Auto **Lot-Scaling (`lot_size`)** so >100k-unit/month datasets solve in `< 5–10s`. | **`AI_SYSTEM`** |
+| **Negotiation & Service API (`src/solver/`)** | Not yet separated; `app.py` calls solver functions directly. | New **`src/solver/service.py` & `negotiation.py`** exposing headless, JSON-serializable `run_daily_reschedule(...)` with `weight_overrides`, `deadline_extensions`, and marginal negotiation cost-saving recommendations for Web Dev (`M2`). | **`AI_SYSTEM`** |
+| **`src/solver/baselines.py`** | `FCFS`, `EDD / VIP-Priority`, `Naive Deterministic CP-SAT` on v0.1 CSVs. | Add **`Legacy SAP Static Baseline`** (following static weekly `production_plan` / sorting strictly by raw deadline + big-client order volume without dynamic changeover/delay optimization) + `FCFS` on `data_2/`. | **`AI_SYSTEM`** |
+| **`src/kpi/evaluator.py`** | 6 v0.1 KPIs (`OTD_Pct`, flat `late_penalty_per_unit`, `Total_Changeovers`, `SSI%`). | Explicit monetary cost ledger (`Total Disruption Cost`, `Changeover Switching Cost`, `Daily SLA Late Penalty Cost`, `Holding Cost`, `Cost Saved vs. Legacy SAP`), pre-ship buffer compliance, and realized execution under `material_plan_updates`. | **`AI_SYSTEM`** |
+| **`src/explain/trade_off_narrator.py`** | Deterministic Markdown narrator referencing v0.1 option names and `DRV_IC`. | Upgrade to v2.0 deterministic narrator quoting exact delayed POs (`material_plan_updates.reason`), postponed vs. promoted orders/shipments, changeover vs. penalty cost trade-offs, and client negotiation advice. | **`AI_SYSTEM`** |
+| **`src/ml/delay_predictor.py`** | Quantile LightGBM/GBR trained on `supplier_history.csv`. | Retain as optional auxiliary risk-buffer estimator; primary rescheduling trigger is now exogenous daily `material_plan_updates` (`new_eta_day`, `reason`). | **`AI_SYSTEM`** *(Optional)* |
+| **`tests/test_feasibility.py`** | 8 unit tests locked to `data/odm_tv_v1/` CSV columns. | Add full `data_2/` test suite verifying Excel ingestion, time-capacity (`available_sec`), 2-stage BOM conservation, `ready_by_day` buffers, negotiation overrides, and `< 15s` runtime. | **`AI_SYSTEM`** |
+| **`data_2/*.xlsx`** | Untracked sample Excel drop (40 orders, 84-day horizon). | **Read-Only Official Data** owned by `Data Eng (M1)`. Will be updated/scaled by M1. | **Read-Only (`M1`)** |
+| **`app.py` & `data/odm_tv_v1/`** | Legacy monolithic Streamlit MVP & toy CSVs. | Superseded by `M2`'s Web App & `M1`'s `data_2/`. Do not invest new UI work in `app.py`. | **Deprecated / Out of Scope** |
+
+---
+
+## 2. Technical Discovery Notes on Official Sample Data (`data_2/`)
+
+Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concrete implementation details that `AI_SYSTEM` code must handle cleanly:
+1. **Time-Based Line Capacity Calendar (`input_production.xlsx -> line_calendar`):**
+   - Unlike v0.1's fixed `capacity_per_day` (in TV units), `data_2/` specifies `available_sec` per `(line_id, day)` across an 84-day horizon (e.g., `57,600` seconds for 2 shifts on workdays, `0` seconds on Sundays/holidays), paired with `sec_per_unit` in `fg_items` / `sf_items` and `changeover_min` in `lines` / `changeover_cost`.
+2. **Excel Date Serials & Horizon Anchor (`input_orders.xlsx -> cau_hinh`):**
+   - `planning_start_date = 2026-12-14` (Excel serial `46370`), `horizon_days = 84`. Columns such as `order_day`, `etd_day`, `ready_by_day`, `planned_arrival_day`, `update_day`, `new_eta_day`, and `week_start` use dates/Excel serials and must be normalized consistently to integer day indices $d \in \{0, \dots, H-1\}$ (with pre-start POs/stock rolled into initial `on_hand`).
+3. **Pre-Shipment Buffers & Split Shipments (`customers`, `orders`, `shipments`):**
+   - `customers` defines `pre_ship_test_days` (e.g., `7` days for `CUST_L1`), `customs_days` (e.g., `5` days for `CUST_L2`), `partial_allowed`, `penalty_usd_unit_day`, and `min_service`.
+   - `ready_by_day` already reflects `etd_day - pre_ship_test_days - customs_days`; when simulating a `+k`-day client deadline negotiation extension, both `etd_day` and `ready_by_day` shift forward by `+k` days.
+4. **Daily Exogenous Material ETA Updates (`input_materials.xlsx -> material_plan_updates`):**
+   - Tracks dynamic delay events (`po_id, update_day, new_eta_day, reason, channel`). At any rescheduling snapshot day $t_0$, only updates observed up to `update_day <= t0` are visible to the planner!
+5. **Dual Currency Cost Reference (`input_context.xlsx -> changeover_cost` & `cost_parameters`):**
+   - Provides both `VND` and `USD` figures (`cost_per_changeover_vnd`, `cost_per_changeover_usd`, `penalty_usd_unit_day`, `holding_usd_day`). Standardize internal solver cost accounting in **USD** (with optional VND conversion factor from `cost_parameters` for UI display).
+
+---
+
+## 3. Chronological Development History
+
+### `[2026-12-16]` — Day 1 Complete: `data_2/` Excel Adapter, Stateless JSON Service API & Frozen M2 Contracts
+- **Branch / Commit:** `ai_system` *(uncommitted — ready for review/commit)*
+- **Files Touched:** `requirements.txt`, `src/solver/data2_loader.py` *(new)*, `src/solver/cpsat_rescheduler.py`, `src/solver/baselines.py`, `src/kpi/evaluator.py`, `src/solver/service.py` *(new)*, `docs/contracts/API_CONTRACT_V2.md` *(new)*, `docs/contracts/sample_reschedule_data2.json` *(new)*, `docs/contracts/sample_daily_summary_data2.json` *(new)*, `docs/contracts/sample_reschedule_v1.json` *(new)*, `tests/test_data2_and_service.py` *(new)*, `tests/test_feasibility.py`, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
+- **What Changed:**
+  - Created and switched to isolated branch `ai_system`, added `openpyxl>=3.1.0` to `requirements.txt`, and installed it into `.venv`.
+  - Built `src/solver/data2_loader.py` to ingest all 4 official `data_2/*.xlsx` workbooks (`input_context`, `input_orders`, `input_production`, `input_materials`), normalizing Excel dates/serials relative to `cau_hinh.planning_start_date`, mapping Vietnamese categorical values (`Lớn`/`Nhỏ`, `đã duyệt`/`đề xuất`, delay reasons, channels), and injecting safe v2.0 fallback defaults onto legacy CSV bundles via unified `load_odm_bundle()`.
+  - Eliminated quadratic/cubic horizon bottlenecks across the core engine: replaced $O(H^2)$ BOM sums in `cpsat_rescheduler.py` with $O(H)$ prefix variables + complete warm-start hints (cutting 84-day `data_2` solve time from `18.3s` to `3.1s`), replaced $O(H^3)$ scans in `baselines.py` with $O(1)$ incremental arrays (`221.8s` → `0.63s`), and replaced per-day pandas filters in `evaluator.py` with $O(H)$ prefix sums (`0.78s` → `<0.05s`).
+  - Implemented stateless JSON API in `src/solver/service.py` (`run_daily_reschedule()` + `get_daily_summary()`) supporting exogenous `material_plan_updates` filtered by `update_day <= current_day`, `delay_overrides` (by PO or material), `weight_overrides`, `deadline_extensions`, concurrent 3-option CP-SAT execution, monetary cost summaries, negotiation candidates, and deterministic explanations.
+  - Exported frozen v2.0.0 contract spec and sample JSON payloads under `docs/contracts/` for Member 2 (Web Dev).
+- **Verification & Runtime:**
+  - Command: `conda deactivate; .\.venv\Scripts\python.exe -m pytest tests/test_data2_and_service.py -v` & `pytest tests/test_feasibility.py -v`
+  - Result / Solve Time: **12/12 tests passed** (`test_data2_and_service.py`: 6/6 in `11.20s`; `test_feasibility.py`: 6/6 passed including Streamlit AppTest). `run_daily_reschedule()` completes in `2.90s` on `data/odm_tv_v1` (`100.0%` OTD) and `5.34s` on full 84-day `data_2` (`56,355` units, `90.52%` OTD, pre-lot-scaling).
+- **Next Step:** Day 2 (`Dec 17`): Implement automatic lot-scaling (`lot_size`), seconds-based `line_calendar` capacity constraints, and pre-delivery `ready_by_day` (7-day QC testing + customs) enforcement in `cpsat_rescheduler.py` and `evaluator.py`.
+
+### `[2026-12-16]` — Repository Governance, `data_2/` Schema Audit & Pre-Branch Setup
+- **Branch:** `main` *(preparing branch-off to `ai_system`)*
+- **Summary:**
+  - Inspected all 4 official sample Excel workbooks in `data_2/` (`input_context.xlsx`, `input_orders.xlsx`, `input_production.xlsx`, `input_materials.xlsx`) and mapped every sheet/column against the legacy v0.1 CSV engine.
+  - Created root `AGENTS.md` enforcing `conda deactivate` before terminal commands, mandatory `ai_system` branch creation before coding, strict `AI_SYSTEM` role isolation, and `data_2/` read-only handling.
+  - Created root `DEVLOGS.md` recording the legacy-to-v2 migration matrix and daily devlog protocol.
+- **Next Immediate Action (Start of Day 1 — `Dec 16` on `ai_system`):**
+  1. Run `conda deactivate; git checkout -b ai_system`.
+  2. Add `openpyxl` to `requirements.txt` & install into `.venv`.
+  3. Implement `src/solver/data2_loader.py` + `src/solver/service.py` to ingest `data_2/*.xlsx` and publish the frozen JSON output contract to Web Dev (`M2`).
+
+### `[2026-12-15]` — 10-Day `AI_SYSTEM` Daily Execution Plan (`Dec 16 – Dec 25`)
+- **Branch:** `main`
+- **Files Updated:** `docs/plans/PLAN_AI_SYSTEM.md`
+- **Summary:** Redesigned the AI System Lead roadmap into a step-by-step daily schedule from `Dec 16` to `Dec 25`, aligning solver deliverables with Trello Shared Milestones (`First full run, end to end` on `Dec 19` and `Full draft ready` on `Dec 25`).
+
+### `[2026-12-10]` — SAP Workflow Alignment & 3-Member Modular Planning (`v2.0`)
+- **Branch:** `main` (`commit d429a6a`)
+- **Files Updated:** `docs/draft_conversation.md`, `docs/PLANNING.md`, `docs/plans/PLAN_DATA.md`, `docs/plans/PLAN_WEB_APP.md`, `docs/plans/PLAN_AI_SYSTEM.md`
+- **Summary:** Captured real factory SAP pain points (high daily order volume, 7-day QC testing & customs buffers, model changeover costs, deadline negotiation vs. contract penalties, and CERPS email confirmation allowing disclosed synthetic data) and split the project into 3 role-owned plans.
+
+### `[2026-12-04]` — Project Initialization & Preliminary MVP `v0.1` *(Legacy Plan)*
+- **Branch:** `main` (`commits 400234a`, `653e0f4`)
+- **Files Created:** `docs/drafts_2.md`, `docs/theory_v0.1.md`, `data/odm_tv_v1/*.csv`, `src/*`, `app.py`, `tests/test_feasibility.py`, `README.md`, `requirements.txt`, `.gitignore`
+- **Summary:** Built initial proof-of-concept two-stage CP-SAT solver, Quantile ML predictor, 3 baselines, 4-tab Streamlit demo, and 8 passing unit tests on toy CSV data.
+
+---
+
+## 4. Template for Future `ai_system` Devlog Entries
+
+> *Append new entries at the top of Section 3 whenever completing a task or commit on branch `ai_system`:*
+
+```markdown
+### `[YYYY-MM-DD]` — <Short Milestone Title>
+- **Branch / Commit:** `ai_system` (`<commit-hash or uncommitted>`)
+- **Files Touched:** `...`
+- **What Changed:**
+  - ...
+- **Verification & Runtime:**
+  - Command: `conda deactivate; .\.venv\Scripts\python.exe -m pytest ...`
+  - Result / Solve Time: `...`
+- **Next Step:** `...`
+```

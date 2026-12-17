@@ -97,33 +97,59 @@ def _run_greedy_two_stage_dispatcher(
         for d in range(H)
     }
 
+    # O(1) incremental tracking arrays for starts, good output, and cumulative BOM balances
+    daily_starts_arr: dict[str, list[int]] = {i: [0] * H for i in prod_items}
+    daily_good_arr: dict[str, list[int]] = {i: [0] * H for i in prod_items}
+    cum_sf_avail_arr: dict[str, list[int]] = {
+        i: [0] * H for i in prod_items if typ[i] == "SF"
+    }
+    cum_consumed_arr: dict[str, list[int]] = {str(k): [0] * H for k in info.index}
+
+    def _record_start_delta(item_id: str, line_id: str, day: int, delta: int) -> int:
+        if delta == 0:
+            return 0
+        starts[item_id, line_id, day] += delta
+        before_g = daily_good_arr[item_id][day]
+        daily_starts_arr[item_id][day] += delta
+        after_g = (yld[item_id] * daily_starts_arr[item_id][day]) // 100
+        daily_good_arr[item_id][day] = after_g
+        delta_g = after_g - before_g
+
+        if delta_g != 0 and typ[item_id] == "SF":
+            start_tau = day + lag[item_id]
+            if start_tau < H:
+                sf_arr = cum_sf_avail_arr[item_id]
+                for tau in range(start_tau, H):
+                    sf_arr[tau] += delta_g
+
+        for child_id, q_per in bom_children.get(item_id, []):
+            inc = q_per * delta
+            c_arr = cum_consumed_arr[child_id]
+            for tau in range(day, H):
+                c_arr[tau] += inc
+        return delta_g
+
     # Preserve frozen window [0, t0 - 1] when feasible
     base_lookup = _extract_baseline_lookup(baseline_schedule_df)
     if t0 > 0 and base_lookup and _is_frozen_window_material_feasible(bundle, eff_po_df, base_lookup, t0):
         for (i, l, d), val in base_lookup.items():
-            if d < t0 and (i, l, d) in starts:
-                starts[i, l, d] = int(val)
+            if d < t0 and (i, l, d) in starts and int(val) > 0:
+                _record_start_delta(i, l, d, int(val))
 
     def daily_starts_of(item_id: str, day: int) -> int:
-        return sum(starts[item_id, l, day] for l in lines_by_stage[typ[item_id]])
+        return daily_starts_arr[item_id][day]
 
     def daily_good_of(item_id: str, day: int) -> int:
-        return (yld[item_id] * daily_starts_of(item_id, day)) // 100
+        return daily_good_arr[item_id][day]
 
     def cum_avail_child(child_id: str, day: int) -> int:
         sup = exo_sup[child_id][day]
         if typ[child_id] == "SF":
-            upto = day - lag[child_id]
-            if upto >= 0:
-                sup += sum(daily_good_of(child_id, tau) for tau in range(upto + 1))
+            sup += cum_sf_avail_arr[child_id][day]
         return sup
 
     def cum_consumed_child(child_id: str, day: int) -> int:
-        return sum(
-            q_per * daily_starts_of(p_id, tau)
-            for tau in range(day + 1)
-            for (p_id, q_per) in bom_parents.get(child_id, [])
-        )
+        return cum_consumed_arr[child_id][day]
 
     def max_line_add(item_id: str, line_id: str, day: int) -> int:
         compat = [i for i in prod_items if typ[i] == line_stage[line_id]]
@@ -138,11 +164,18 @@ def _run_greedy_two_stage_dispatcher(
     def max_mat_add(parent_id: str, day: int) -> int:
         bound = 10**9
         for child_id, q_per in bom_children.get(parent_id, []):
+            exo_c = exo_sup[child_id]
+            cons_c = cum_consumed_arr[child_id]
+            sf_c = cum_sf_avail_arr[child_id] if typ[child_id] == "SF" else None
+            min_slack = 10**9
             for tau in range(day, H):
-                slack = cum_avail_child(child_id, tau) - cum_consumed_child(child_id, tau)
-                bound = min(bound, max(0, slack // q_per))
-                if bound == 0:
-                    return 0
+                avail = exo_c[tau] + (sf_c[tau] if sf_c is not None else 0)
+                slack = avail - cons_c[tau]
+                if slack < min_slack:
+                    min_slack = slack
+                    if min_slack < q_per:
+                        return 0
+            bound = min(bound, max(0, min_slack // q_per))
         return bound
 
     def schedule_item_by_cutoff(item_id: str, target_good_add: int, latest_day: int) -> int:
@@ -169,10 +202,8 @@ def _run_greedy_two_stage_dispatcher(
                     break
                 add_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
                 if add_cap > 0:
-                    before_good = daily_good_of(item_id, d)
-                    starts[item_id, l, d] += add_cap
-                    after_good = daily_good_of(item_id, d)
-                    achieved_good += after_good - before_good
+                    delta_g = _record_start_delta(item_id, l, d, add_cap)
+                    achieved_good += delta_g
                     still_needed_good = target_good_add - achieved_good
                     needed_starts = (
                         int(math.ceil(100.0 * still_needed_good / yld[item_id]))

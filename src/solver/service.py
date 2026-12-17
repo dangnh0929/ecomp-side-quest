@@ -1,0 +1,829 @@
+"""Stateless Backend Service Entrypoint for the ODM TV AI-APS Rescheduling Engine.
+
+Exposes clean, JSON-serializable Python functions for Member 2's Web Application
+Backend (FastAPI / Python controller):
+  - ``get_daily_summary(data_dir, current_day)``
+  - ``run_daily_reschedule(data_dir, current_day, delay_overrides, weight_overrides, deadline_extensions, ...)``
+
+All schedule, cost, and KPI numbers are computed deterministically by OR-Tools CP-SAT
+and ``src/kpi/evaluator.py`` — never by an LLM.
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from src.explain.trade_off_narrator import generate_tradeoff_narrative
+from src.kpi.evaluator import EvaluationReport, build_comparison_table, evaluate_schedule
+from src.ml.delay_predictor import QuantileDelayPredictor
+from src.solver.baselines import (
+    _run_greedy_two_stage_dispatcher,
+    run_fcfs_baseline,
+)
+from src.solver.cpsat_rescheduler import (
+    ODMDataBundle,
+    SCENARIO_PRESETS,
+    ScenarioWeights,
+    ScheduleResult,
+    build_item_disruption_map,
+    compute_effective_po_arrivals,
+    load_odm_bundle,
+    solve_cpsat_schedule,
+)
+from src.solver.data2_loader import (
+    DEFAULT_CHANGEOVER_COST_USD,
+    apply_observed_material_updates,
+)
+
+
+CONTRACT_VERSION = "2.0.0"
+
+SYNTHETIC_DATA_DISCLOSURE = (
+    "Disclosure (ecomp2027 Compliance): This demonstration operates exclusively on a "
+    "publicly calibrated synthetic ODM TV manufacturing dataset containing zero "
+    "confidential corporate records."
+)
+
+# Read-only cache of loaded raw bundles keyed by (resolved_path, latest_mtime)
+_BUNDLE_CACHE: dict[tuple[str, float], ODMDataBundle] = {}
+
+
+def _dir_latest_mtime(path: Path) -> float:
+    if not path.exists():
+        return 0.0
+    mtimes = [p.stat().st_mtime for p in path.iterdir() if p.is_file()]
+    return max(mtimes) if mtimes else path.stat().st_mtime
+
+
+def _load_bundle_cached(data_dir: str | Path) -> ODMDataBundle:
+    """Load an ODMDataBundle and return a fresh isolated copy so callers never mutate cache."""
+    resolved = Path(data_dir).resolve()
+    key = (str(resolved), _dir_latest_mtime(resolved))
+    if key not in _BUNDLE_CACHE:
+        _BUNDLE_CACHE[key] = load_odm_bundle(resolved)
+    cached = _BUNDLE_CACHE[key]
+    return ODMDataBundle(
+        items=cached.items.copy(),
+        bom=cached.bom.copy(),
+        lines=cached.lines.copy(),
+        orders=cached.orders.copy(),
+        po_arrivals=cached.po_arrivals.copy(),
+        supplier_history=cached.supplier_history.copy(),
+        source_format=cached.source_format,
+        planning_start_date=cached.planning_start_date,
+        horizon_days=cached.horizon_days,
+        customers=cached.customers.copy() if cached.customers is not None else None,
+        shipments=cached.shipments.copy() if cached.shipments is not None else None,
+        line_calendar=cached.line_calendar.copy() if cached.line_calendar is not None else None,
+        production_plan=cached.production_plan.copy() if cached.production_plan is not None else None,
+        material_plan_updates=(
+            cached.material_plan_updates.copy()
+            if cached.material_plan_updates is not None
+            else None
+        ),
+        changeover_cost_table=(
+            cached.changeover_cost_table.copy()
+            if cached.changeover_cost_table is not None
+            else None
+        ),
+        cost_parameters=copy.deepcopy(cached.cost_parameters),
+    )
+
+
+def _day_to_iso(planning_start_date: str | None, day_idx: int) -> str | None:
+    if not planning_start_date:
+        return None
+    base = date.fromisoformat(planning_start_date)
+    return (base + timedelta(days=int(day_idx))).isoformat()
+
+
+def _to_json_safe(obj: Any) -> Any:
+    """Recursively convert pandas/numpy scalars and NaNs into native JSON-serializable types."""
+    if isinstance(obj, dict):
+        return {str(k): _to_json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_json_safe(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating, float)):
+        val = float(obj)
+        return None if (np.isnan(val) or np.isinf(val)) else round(val, 4)
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, pd.Timestamp):
+        return obj.strftime("%Y-%m-%d")
+    if pd.isna(obj):
+        return None
+    return obj
+
+
+def _resolve_delay_overrides(
+    po_df: pd.DataFrame,
+    delay_overrides: dict[str, int] | None,
+    current_day: int,
+) -> dict[str, int]:
+    """Resolve user delay overrides keyed by either ``po_id`` or ``item_id`` into a PO delay map."""
+    if not delay_overrides:
+        return {}
+
+    po_ids = set(po_df["po_id"].astype(str).tolist())
+    item_ids = set(po_df["item_id"].astype(str).tolist())
+    resolved: dict[str, int] = {}
+
+    for key, extra_days in delay_overrides.items():
+        k_str = str(key).strip()
+        d_val = int(extra_days)
+        if d_val == 0:
+            continue
+        if k_str in po_ids:
+            resolved[k_str] = resolved.get(k_str, 0) + d_val
+        elif k_str in item_ids:
+            sub_map = build_item_disruption_map(
+                po_df, target_item_id=k_str, extra_delay_days=d_val, t0=current_day
+            )
+            for pid, p_delay in sub_map.items():
+                resolved[pid] = resolved.get(pid, 0) + p_delay
+    return resolved
+
+
+def _apply_order_overrides(
+    orders_df: pd.DataFrame,
+    weight_overrides: dict[str, float] | None,
+    deadline_extensions: dict[str, int] | None,
+) -> tuple[pd.DataFrame, dict[str, float], dict[str, int]]:
+    """Apply non-mutating priority weight multipliers and deadline extensions to ``orders_df``."""
+    df = orders_df.copy()
+    applied_weights: dict[str, float] = {}
+    applied_extensions: dict[str, int] = {}
+
+    weight_overrides = weight_overrides or {}
+    deadline_extensions = deadline_extensions or {}
+
+    for idx, row in df.iterrows():
+        oid = str(row["order_id"])
+        cid = str(row["customer_id"])
+
+        mult = weight_overrides.get(oid, weight_overrides.get(cid, 1.0))
+        mult_f = float(mult)
+        if mult_f != 1.0:
+            base_w = int(row["priority_weight"])
+            df.at[idx, "priority_weight"] = max(1, int(round(base_w * mult_f)))
+            applied_weights[oid] = mult_f
+
+        ext = deadline_extensions.get(oid, deadline_extensions.get(cid, 0))
+        ext_i = int(ext)
+        if ext_i != 0:
+            new_due = max(0, int(row["due_day"]) + ext_i)
+            df.at[idx, "due_day"] = new_due
+            if "etd_day" in df.columns:
+                df.at[idx, "etd_day"] = max(0, int(row["etd_day"]) + ext_i)
+            if "ready_by_day" in df.columns:
+                df.at[idx, "ready_by_day"] = max(0, int(row["ready_by_day"]) + ext_i)
+            applied_extensions[oid] = ext_i
+
+    return df, applied_weights, applied_extensions
+
+
+def _run_sap_static_baseline_preview(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None,
+    arrival_mode: str,
+    t0: int,
+    horizon_days: int,
+    disruption_delays: dict[str, int],
+) -> ScheduleResult:
+    """Legacy SAP Static rule: sort by raw delivery deadline ascending, then client total volume."""
+    orders_df = bundle.orders.copy()
+    cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
+    orders_df["_cust_vol"] = orders_df["customer_id"].map(cust_vol).fillna(0).astype(int)
+    sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
+    sorted_orders = (
+        orders_df.sort_values(
+            by=[sort_col, "_cust_vol", "order_id"],
+            ascending=[True, False, True],
+        )
+        .drop(columns=["_cust_vol"])
+        .reset_index(drop=True)
+    )
+    return _run_greedy_two_stage_dispatcher(
+        bundle=bundle,
+        sorted_orders=sorted_orders,
+        scenario_name="Legacy SAP Static (Deadline+Volume)",
+        short_code="SAP Static",
+        po_predictions=po_predictions,
+        arrival_mode=arrival_mode,  # type: ignore[arg-type]
+        t0=t0,
+        horizon_days=horizon_days,
+        disruption_delays=disruption_delays,
+    )
+
+
+def _compute_line_changeover_metrics(
+    schedule_df: pd.DataFrame,
+    bundle: ODMDataBundle,
+) -> tuple[float, int, set[tuple[str, int, str]]]:
+    """Compute exact monetary changeover cost (USD) and flag changeover blocks per (line, day, item)."""
+    if schedule_df.empty:
+        return 0.0, 0, set()
+
+    chg_cost_map: dict[str, float] = {}
+    for r in bundle.lines.itertuples(index=False):
+        lid = str(r.line_id)
+        cost_val = float(
+            getattr(r, "changeover_cost", getattr(r, "cost_per_changeover_usd", DEFAULT_CHANGEOVER_COST_USD))
+        )
+        chg_cost_map[lid] = cost_val
+
+    total_chg_cost = 0.0
+    total_switches = 0
+    changeover_blocks: set[tuple[str, int, str]] = set()
+
+    for line_id, l_grp in schedule_df.groupby("line_id"):
+        lid = str(line_id)
+        cost_per_sw = chg_cost_map.get(lid, DEFAULT_CHANGEOVER_COST_USD)
+        prev_items: set[str] = set()
+        for day_val in sorted(l_grp["day"].astype(int).unique()):
+            d_items = sorted(
+                l_grp[l_grp["day"] == day_val]["item_id"].astype(str).unique().tolist()
+            )
+            curr_set = set(d_items)
+            # Intra-day switches: any model beyond the first on the same line/day
+            intra_sw = max(0, len(d_items) - 1)
+            # Inter-day switches: models started today not active on previous active day
+            inter_sw = len(curr_set - prev_items) if prev_items else 0
+            day_switches = intra_sw + inter_sw
+            total_switches += day_switches
+            total_chg_cost += day_switches * cost_per_sw
+
+            if intra_sw > 0:
+                for itm in d_items[1:]:
+                    changeover_blocks.add((lid, day_val, itm))
+            if prev_items:
+                for itm in curr_set - prev_items:
+                    changeover_blocks.add((lid, day_val, itm))
+            prev_items = curr_set
+
+    return round(total_chg_cost, 2), int(total_switches), changeover_blocks
+
+
+def _build_cost_summary(
+    report: EvaluationReport,
+    bundle: ODMDataBundle,
+    sap_total_cost: float | None = None,
+) -> dict[str, Any]:
+    """Assemble standardized monetary cost summary for a single evaluated schedule."""
+    chg_cost_usd, chg_events, _ = _compute_line_changeover_metrics(report.executed_schedule_df, bundle)
+    late_pen_usd = round(float(report.kpi_summary["SLA_Penalty_Cost_USD"]), 2)
+    holding_usd = round(float(report.kpi_summary["Holding_Cost_USD"]), 2)
+    total_cost = round(chg_cost_usd + late_pen_usd + holding_usd, 2)
+
+    saved_vs_sap = round(sap_total_cost - total_cost, 2) if sap_total_cost is not None else 0.0
+    saved_pct = (
+        round(100.0 * saved_vs_sap / sap_total_cost, 2)
+        if (sap_total_cost is not None and sap_total_cost > 0)
+        else 0.0
+    )
+
+    return {
+        "currency": "USD",
+        "total_cost": total_cost,
+        "changeover_cost_total": chg_cost_usd,
+        "late_penalty_cost_total": late_pen_usd,
+        "holding_cost_total": holding_usd,
+        "total_changeovers": int(report.kpi_summary["Total_Changeovers"]),
+        "changeover_events_priced": chg_events,
+        "overall_otd_pct": float(report.kpi_summary["OTD_Pct"]),
+        "cost_saved_vs_sap_static": saved_vs_sap,
+        "cost_saved_pct_vs_sap_static": saved_pct,
+    }
+
+
+def _estimate_projected_completion_days(
+    schedule_df: pd.DataFrame,
+    bundle: ODMDataBundle,
+    horizon_days: int,
+) -> dict[str, int | None]:
+    """Estimate projected completion day per order by tracing cumulative FG good output in EDF order."""
+    oh_map = bundle.items.set_index("item_id")["on_hand"].fillna(0).astype(int).to_dict()
+    good_by_fg_day: dict[str, dict[int, int]] = {}
+    if not schedule_df.empty:
+        fg_sched = schedule_df[schedule_df["stage"] == "FG"]
+        for r in fg_sched.itertuples(index=False):
+            fg = str(r.item_id)
+            d = int(r.day)
+            good_by_fg_day.setdefault(fg, {})[d] = good_by_fg_day.get(fg, {}).get(d, 0) + int(r.good_qty)
+
+    sorted_orders = bundle.orders.sort_values(
+        by=["due_day", "priority_weight", "order_id"],
+        ascending=[True, False, True],
+    )
+    cum_claimed: dict[str, int] = {}
+    completion_map: dict[str, int | None] = {}
+
+    for r in sorted_orders.itertuples(index=False):
+        oid = str(r.order_id)
+        fg = str(r.fg_id)
+        need_cum = cum_claimed.get(fg, 0) + int(r.qty)
+        cum_claimed[fg] = need_cum
+
+        running = oh_map.get(fg, 0)
+        if running >= need_cum:
+            completion_map[oid] = 0
+            continue
+
+        day_map = good_by_fg_day.get(fg, {})
+        found_day: int | None = None
+        for d in range(horizon_days):
+            running += day_map.get(d, 0)
+            if running >= need_cum:
+                found_day = d
+                break
+        completion_map[oid] = found_day
+
+    return completion_map
+
+
+def _build_order_status_and_negotiation(
+    report: EvaluationReport,
+    bundle: ODMDataBundle,
+    applied_weights: dict[str, float],
+    applied_extensions: dict[str, int],
+    horizon_days: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build per-order status records and ranked client deadline-negotiation candidates."""
+    orders_meta = bundle.orders.set_index("order_id")
+    completion_map = _estimate_projected_completion_days(
+        report.executed_schedule_df, bundle, horizon_days
+    )
+
+    order_status_list: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
+
+    for r in report.order_fulfillment_df.itertuples(index=False):
+        oid = str(r.order_id)
+        meta = orders_meta.loc[oid]
+        test_days = int(meta.get("testing_lead_days", 0))
+        customs_days = int(meta.get("customs_lead_days", 0))
+        raw_due = int(meta.get("etd_day", r.due_day))
+        eff_due = int(meta.get("ready_by_day", max(0, raw_due - test_days - customs_days)))
+        is_neg = bool(meta.get("is_deadline_negotiable", True))
+        max_ext = int(meta.get("max_extension_days", 3))
+        shortfall = int(r.late_or_unfilled_units)
+        pen_cost = round(float(r.sla_penalty_cost), 2)
+        proj_day = completion_map.get(oid)
+
+        if shortfall > 0 and is_neg and max_ext > 0:
+            if proj_day is not None and proj_day > raw_due:
+                req_ext = min(max_ext, max(1, proj_day - raw_due))
+            else:
+                req_ext = min(max_ext, 2)
+            rec_text = (
+                f"Negotiate +{req_ext}d deadline extension (shortfall {shortfall:,} units, "
+                f"penalty ${pen_cost:,.2f})"
+            )
+            saving_est = round(pen_cost * min(1.0, req_ext / max(1, max_ext)), 2)
+            candidates.append(
+                {
+                    "order_id": oid,
+                    "customer_id": str(r.customer_id),
+                    "customer_tier": str(r.customer_tier),
+                    "fg_id": str(r.fg_id),
+                    "qty": int(r.qty),
+                    "shortfall_qty": shortfall,
+                    "contract_penalty": pen_cost,
+                    "current_due_day": raw_due,
+                    "effective_assembly_due_day": eff_due,
+                    "suggested_extension_days": int(req_ext),
+                    "max_extension_days": max_ext,
+                    "projected_cost_saving_est": saving_est,
+                    "rationale": (
+                        f"Order {oid} ({r.customer_id}, {r.fg_id}) has {shortfall:,} late units; "
+                        f"a +{req_ext}-day extension can avoid up to ${saving_est:,.2f} in SLA penalty "
+                        f"and reduce emergency model switching."
+                    ),
+                }
+            )
+        elif shortfall > 0:
+            rec_text = "Strict contractual deadline (consider priority weight override)"
+        else:
+            rec_text = "On track — no negotiation required"
+
+        order_status_list.append(
+            {
+                "order_id": oid,
+                "customer_id": str(r.customer_id),
+                "customer_tier": str(r.customer_tier),
+                "customer_segment": str(meta.get("customer_segment", "MEDIUM")),
+                "fg_id": str(r.fg_id),
+                "qty": int(r.qty),
+                "raw_delivery_due_day": raw_due,
+                "raw_delivery_due_date": _day_to_iso(bundle.planning_start_date, raw_due),
+                "testing_lead_days": test_days,
+                "customs_lead_days": customs_days,
+                "effective_assembly_due_day": eff_due,
+                "effective_assembly_due_date": _day_to_iso(bundle.planning_start_date, eff_due),
+                "extension_days": int(applied_extensions.get(oid, 0)),
+                "weight_multiplier": float(applied_weights.get(oid, 1.0)),
+                "is_deadline_negotiable": is_neg,
+                "max_extension_days": max_ext,
+                "projected_completion_day": proj_day,
+                "projected_completion_date": (
+                    _day_to_iso(bundle.planning_start_date, proj_day)
+                    if proj_day is not None
+                    else None
+                ),
+                "on_time_qty": int(r.on_time_units),
+                "shortfall_qty": shortfall,
+                "horizon_filled_qty": int(r.horizon_filled_units),
+                "fill_rate_pct": float(r.fill_rate_pct),
+                "contract_penalty": pen_cost,
+                "negotiation_recommendation": rec_text,
+            }
+        )
+
+    candidates.sort(key=lambda c: (-c["contract_penalty"], -c["shortfall_qty"], c["order_id"]))
+    return order_status_list, candidates[:5]
+
+
+def get_daily_summary(
+    data_dir: str | Path = "data_2",
+    current_day: int = 0,
+) -> dict[str, Any]:
+    """Return a fast JSON-serializable daily overview for Web App Dashboard / Intake Console."""
+    bundle = _load_bundle_cached(data_dir)
+    po_df, active_alerts = apply_observed_material_updates(
+        bundle.po_arrivals, bundle.material_plan_updates, current_day=current_day
+    )
+    orders_df = bundle.orders
+    lines_df = bundle.lines
+
+    payload = {
+        "contract_version": CONTRACT_VERSION,
+        "data_dir": str(data_dir),
+        "source_format": bundle.source_format,
+        "planning_start_date": bundle.planning_start_date,
+        "current_day": int(current_day),
+        "current_date": _day_to_iso(bundle.planning_start_date, current_day),
+        "horizon_days": int(bundle.horizon_days or (int(orders_df["due_day"].max()) + 1)),
+        "counts": {
+            "orders": int(len(orders_df)),
+            "total_order_units": int(orders_df["qty"].sum()),
+            "customers": int(orders_df["customer_id"].nunique()),
+            "fg_skus": int((bundle.items["type"] == "FG").sum()),
+            "sf_skus": int((bundle.items["type"] == "SF").sum()),
+            "rm_skus": int((bundle.items["type"] == "RM").sum()),
+            "lines": int(len(lines_df)),
+            "inbound_pos": int(len(po_df)),
+            "active_delay_alerts": int(len(active_alerts)),
+        },
+        "lines": [
+            {
+                "line_id": str(r.line_id),
+                "stage": str(r.stage),
+                "capacity_per_day": int(r.capacity_per_day),
+                "changeover_min": int(getattr(r, "changeover_min", 40)),
+                "changeover_cost_usd": float(getattr(r, "changeover_cost", DEFAULT_CHANGEOVER_COST_USD)),
+            }
+            for r in lines_df.itertuples(index=False)
+        ],
+        "active_delay_alerts": active_alerts,
+        "synthetic_data_disclosure": SYNTHETIC_DATA_DISCLOSURE,
+    }
+    return _to_json_safe(payload)
+
+
+def run_daily_reschedule(
+    data_dir: str | Path = "data_2",
+    current_day: int = 0,
+    delay_overrides: dict[str, int] | None = None,
+    weight_overrides: dict[str, float] | None = None,
+    deadline_extensions: dict[str, int] | None = None,
+    *,
+    selected_option: str = "Option B",
+    horizon_days: int | None = None,
+    max_time_in_seconds: float = 2.0,
+    use_ml_predictor: bool = False,
+) -> dict[str, Any]:
+    """Stateless daily rescheduling entrypoint returning the canonical v2.0 JSON contract.
+
+    Parameters
+    ----------
+    data_dir:
+        Path to either ``data_2/`` (4 official Excel workbooks) or CSV directory (``data/odm_tv_v1``).
+    current_day:
+        Rescheduling epoch day index ``t0 >= 0`` relative to ``planning_start_date``.
+    delay_overrides:
+        Optional manual/simulated delay additions keyed by ``po_id`` or ``item_id`` (in days).
+    weight_overrides:
+        Optional priority weight multipliers keyed by ``order_id`` or ``customer_id``.
+    deadline_extensions:
+        Optional negotiated deadline extensions (``+k`` days) keyed by ``order_id`` or ``customer_id``.
+    selected_option:
+        Primary scenario to populate ``schedules``, ``cost_summary``, and ``order_status``
+        (``"Option A"``, ``"Option B"``, or ``"Option C"``).
+    horizon_days:
+        Optional horizon override; defaults to dataset horizon.
+    max_time_in_seconds:
+        Total interactive solve budget target across options (capped <= 15.0s).
+    use_ml_predictor:
+        If True and ``supplier_history`` is non-empty, runs ``QuantileDelayPredictor`` for P50/P80/P90.
+    """
+    wall_start = time.perf_counter()
+
+    if selected_option not in SCENARIO_PRESETS:
+        raise ValueError(
+            f"Unknown selected_option='{selected_option}'. Expected one of {list(SCENARIO_PRESETS.keys())}."
+        )
+
+    bundle = _load_bundle_cached(data_dir)
+    t0 = max(0, int(current_day))
+
+    # 1. Apply exogenous daily material_plan_updates observed up to current_day
+    po_updated, active_alerts = apply_observed_material_updates(
+        bundle.po_arrivals, bundle.material_plan_updates, current_day=t0
+    )
+    bundle.po_arrivals = po_updated
+
+    # 2. Apply order-level negotiation extensions & priority weight overrides
+    orders_updated, applied_weights, applied_extensions = _apply_order_overrides(
+        bundle.orders, weight_overrides, deadline_extensions
+    )
+    bundle.orders = orders_updated
+
+    # 3. Resolve interactive delay overrides (PO-level or material-level)
+    resolved_delays = _resolve_delay_overrides(bundle.po_arrivals, delay_overrides, current_day=t0)
+    if resolved_delays:
+        po_lookup = bundle.po_arrivals.set_index("po_id")
+        for pid, extra_d in resolved_delays.items():
+            mat_id = str(po_lookup.loc[pid, "item_id"]) if pid in po_lookup.index else "UNKNOWN"
+            active_alerts.append(
+                {
+                    "po_id": pid,
+                    "material_id": mat_id,
+                    "reported_delay_days": int(extra_d),
+                    "delay_reason": "Interactive Planner Override",
+                    "channel": "Web Console",
+                    "update_day": t0,
+                    "update_date": _day_to_iso(bundle.planning_start_date, t0),
+                }
+            )
+
+    # 4. Determine planning horizon
+    max_due = int(bundle.orders["due_day"].max()) if not bundle.orders.empty else 14
+    H = int(horizon_days) if horizon_days is not None else int(bundle.horizon_days or (max_due + 1))
+    H = max(H, max_due + 1)
+
+    # 5. Optional auxiliary ML arrival-quantile predictions (v0.1 compatibility)
+    po_predictions: pd.DataFrame | None = None
+    default_arrival_mode = "planned"
+    if use_ml_predictor and not bundle.supplier_history.empty:
+        predictor = QuantileDelayPredictor(random_state=2027)
+        po_predictions = predictor.fit_and_predict(
+            bundle.supplier_history, bundle.po_arrivals
+        ).po_predictions
+        default_arrival_mode = "p80"
+
+    # 6. Run fast Legacy SAP Static baseline first (provides warm-start for CP-SAT)
+    sap_res = _run_sap_static_baseline_preview(
+        bundle=bundle,
+        po_predictions=po_predictions,
+        arrival_mode=default_arrival_mode,
+        t0=t0,
+        horizon_days=H,
+        disruption_delays=resolved_delays,
+    )
+
+    # 7. Solve Option A, Option B, Option C + FCFS concurrently (CP-SAT releases GIL in C++)
+    option_time_cap = min(max(float(max_time_in_seconds), 0.5), 10.0)
+
+    def _solve_one(opt_key: str) -> tuple[str, ScheduleResult]:
+        base_preset: ScenarioWeights = SCENARIO_PRESETS[opt_key]
+        eff_weights = (
+            base_preset
+            if po_predictions is not None
+            else replace(base_preset, arrival_mode="planned")
+        )
+        res = solve_cpsat_schedule(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            weights=eff_weights,
+            t0=t0,
+            horizon_days=H,
+            baseline_schedule_df=None,
+            disruption_delays=resolved_delays,
+            max_time_in_seconds=option_time_cap,
+            num_workers=3,
+            warm_start_schedule_df=sap_res.schedule_df,
+        )
+        return opt_key, res
+
+    option_results: dict[str, ScheduleResult] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fcfs_future = pool.submit(
+            run_fcfs_baseline,
+            bundle=bundle,
+            po_predictions=po_predictions,
+            arrival_mode=default_arrival_mode,
+            t0=t0,
+            horizon_days=H,
+            disruption_delays=resolved_delays,
+        )
+        opt_futures = [pool.submit(_solve_one, k) for k in ("Option A", "Option B", "Option C")]
+        fcfs_res = fcfs_future.result()
+        for fut in opt_futures:
+            opt_key, res = fut.result()
+            option_results[opt_key] = res
+
+    # 8. Evaluate baselines & all 3 CP-SAT trade-off options on realized PO arrivals
+    realized_po = compute_effective_po_arrivals(
+        po_df=po_predictions if po_predictions is not None else bundle.po_arrivals,
+        arrival_mode=default_arrival_mode,  # type: ignore[arg-type]
+        t0=t0,
+        disruption_delays=resolved_delays,
+    )
+
+    sap_eval = evaluate_schedule(sap_res, bundle, realized_po_df=realized_po)
+    fcfs_eval = evaluate_schedule(fcfs_res, bundle, realized_po_df=realized_po)
+    sap_cost_summary = _build_cost_summary(sap_eval, bundle, sap_total_cost=None)
+    sap_total_cost = float(sap_cost_summary["total_cost"])
+
+    option_evals: dict[str, EvaluationReport] = {}
+    option_costs: dict[str, dict[str, Any]] = {}
+    for key in ("Option A", "Option B", "Option C"):
+        rep = evaluate_schedule(
+            option_results[key],
+            bundle,
+            realized_po_df=realized_po,
+            baseline_schedule_df=sap_res.schedule_df,
+        )
+        option_evals[key] = rep
+        option_costs[key] = _build_cost_summary(rep, bundle, sap_total_cost=sap_total_cost)
+
+    sel_result = option_results[selected_option]
+    sel_eval = option_evals[selected_option]
+    sel_cost = option_costs[selected_option]
+
+    # 9. Build schedule block list with size_inch & changeover flags
+    size_map = bundle.items.set_index("item_id")["size_inch"].fillna(0).astype(int).to_dict()
+    chg_cost_map = dict(
+        zip(
+            bundle.lines["line_id"].astype(str),
+            bundle.lines["changeover_cost"].astype(float),
+        )
+    )
+    _, _, changeover_blocks = _compute_line_changeover_metrics(sel_eval.executed_schedule_df, bundle)
+
+    schedules_list: list[dict[str, Any]] = []
+    for r in sel_eval.executed_schedule_df.itertuples(index=False):
+        lid = str(r.line_id)
+        d_val = int(r.day)
+        iid = str(r.item_id)
+        is_chg = (lid, d_val, iid) in changeover_blocks
+        schedules_list.append(
+            {
+                "line_id": lid,
+                "stage": str(r.stage),
+                "day": d_val,
+                "date": _day_to_iso(bundle.planning_start_date, d_val),
+                "item_id": iid,
+                "size_inch": int(size_map.get(iid, 0)),
+                "start_qty": int(r.start_qty),
+                "good_qty": int(r.good_qty),
+                "is_changeover": is_chg,
+                "changeover_cost_usd": round(chg_cost_map.get(lid, 0.0), 2) if is_chg else 0.0,
+            }
+        )
+
+    # 10. Order status & negotiation candidates
+    order_status_list, negotiation_candidates = _build_order_status_and_negotiation(
+        report=sel_eval,
+        bundle=bundle,
+        applied_weights=applied_weights,
+        applied_extensions=applied_extensions,
+        horizon_days=H,
+    )
+
+    # 11. Trade-off options dictionary & SAP baseline comparison list
+    tradeoff_options_dict: dict[str, dict[str, Any]] = {}
+    for key in ("Option A", "Option B", "Option C"):
+        res_k = option_results[key]
+        rep_k = option_evals[key]
+        tradeoff_options_dict[key] = {
+            "scenario_name": res_k.scenario_name,
+            "short_code": res_k.short_code,
+            "status": res_k.status,
+            "arrival_mode": res_k.arrival_mode,
+            "runtime_sec": res_k.runtime_sec,
+            "cost_summary": option_costs[key],
+            "kpis": dict(rep_k.kpi_summary),
+        }
+
+    comparison_reports = [sap_eval, fcfs_eval, option_evals["Option A"], option_evals["Option B"], option_evals["Option C"]]
+    comparison_results = [sap_res, fcfs_res, option_results["Option A"], option_results["Option B"], option_results["Option C"]]
+    comparison_costs = [
+        sap_cost_summary,
+        _build_cost_summary(fcfs_eval, bundle, sap_total_cost=sap_total_cost),
+        option_costs["Option A"],
+        option_costs["Option B"],
+        option_costs["Option C"],
+    ]
+
+    sap_baseline_comparison: list[dict[str, Any]] = []
+    for res_item, rep_item, cost_item in zip(comparison_results, comparison_reports, comparison_costs):
+        ks = rep_item.kpi_summary
+        sap_baseline_comparison.append(
+            {
+                "method": str(ks["Scenario"]),
+                "short_code": str(ks["Short_Code"]),
+                "status": str(res_item.status),
+                "overall_otd_pct": float(ks["OTD_Pct"]),
+                "vip_otd_pct": float(ks["VIP_OTD_Pct"]),
+                "std_otd_pct": float(ks["STD_OTD_Pct"]),
+                "eco_otd_pct": float(ks["ECO_OTD_Pct"]),
+                "total_cost_usd": float(cost_item["total_cost"]),
+                "changeover_cost_usd": float(cost_item["changeover_cost_total"]),
+                "late_penalty_cost_usd": float(cost_item["late_penalty_cost_total"]),
+                "holding_cost_usd": float(cost_item["holding_cost_total"]),
+                "total_changeovers": int(ks["Total_Changeovers"]),
+                "schedule_stability_pct": float(ks["Schedule_Stability_Pct"]),
+                "solver_runtime_sec": float(ks["Solver_Runtime_Sec"]),
+            }
+        )
+
+    # 12. Deterministic offline explanation text & structured bullets
+    disruption_summary = (
+        f"{len(active_alerts)} active material delay alert(s) observed at Day {t0}"
+        if active_alerts
+        else f"Nominal daily planning run at Day {t0} (no active material delay alerts)"
+    )
+    comp_df = build_comparison_table(comparison_reports)
+    explanation_md = generate_tradeoff_narrative(
+        comp_df,
+        disruption_context=disruption_summary,
+        baseline_code="SAP Static",
+    )
+
+    explanation_bullets = [
+        f"Trigger: {disruption_summary}.",
+        (
+            f"Selected Plan ({selected_option}): achieves {sel_cost['overall_otd_pct']:.2f}% OTD "
+            f"with total cost ${sel_cost['total_cost']:,.2f} "
+            f"(Changeover ${sel_cost['changeover_cost_total']:,.2f} + "
+            f"SLA Penalty ${sel_cost['late_penalty_cost_total']:,.2f} + "
+            f"Holding ${sel_cost['holding_cost_total']:,.2f})."
+        ),
+        (
+            f"Comparison vs. Legacy SAP Static: saves ${sel_cost['cost_saved_vs_sap_static']:,.2f} "
+            f"({sel_cost['cost_saved_pct_vs_sap_static']:+.2f}%) in total disruption cost."
+        ),
+    ]
+    if negotiation_candidates:
+        top_cand = negotiation_candidates[0]
+        explanation_bullets.append(
+            f"Top Negotiation Opportunity: {top_cand['order_id']} ({top_cand['customer_id']}, "
+            f"{top_cand['fg_id']}) — request +{top_cand['suggested_extension_days']}d extension "
+            f"to save up to ${top_cand['projected_cost_saving_est']:,.2f}."
+        )
+
+    total_wall = round(time.perf_counter() - wall_start, 3)
+
+    response = {
+        "contract_version": CONTRACT_VERSION,
+        "metadata": {
+            "data_dir": str(data_dir),
+            "source_format": bundle.source_format,
+            "planning_start_date": bundle.planning_start_date,
+            "current_day": t0,
+            "current_date": _day_to_iso(bundle.planning_start_date, t0),
+            "horizon_days": H,
+            "selected_option": selected_option,
+            "solver_status": sel_result.status,
+            "solver_runtime_sec": sel_result.runtime_sec,
+            "total_runtime_sec": total_wall,
+            "active_delay_alerts": active_alerts,
+            "applied_overrides": {
+                "delay_overrides": resolved_delays,
+                "weight_overrides": applied_weights,
+                "deadline_extensions": applied_extensions,
+            },
+            "synthetic_data_disclosure": SYNTHETIC_DATA_DISCLOSURE,
+        },
+        "schedules": schedules_list,
+        "cost_summary": sel_cost,
+        "order_status": order_status_list,
+        "negotiation_candidates": negotiation_candidates,
+        "tradeoff_options": tradeoff_options_dict,
+        "sap_baseline_comparison": sap_baseline_comparison,
+        "explanation_text": explanation_md,
+        "explanation_bullets": explanation_bullets,
+    }
+    return _to_json_safe(response)

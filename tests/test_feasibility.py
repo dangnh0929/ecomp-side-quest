@@ -100,7 +100,7 @@ def _assert_physical_feasibility(result: ScheduleResult, bundle: ODMDataBundle) 
 
 
 def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
-    assert list(bundle.items.columns) == [
+    assert {
         "item_id",
         "name",
         "type",
@@ -108,16 +108,21 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "yield_pct",
         "transfer_lag",
         "unit_holding_cost",
-    ]
+        "size_inch",
+        "sec_per_unit",
+    }.issubset(bundle.items.columns)
     assert list(bundle.bom.columns) == ["parent_id", "child_id", "qty_per"]
-    assert list(bundle.lines.columns) == [
+    assert {
         "line_id",
         "stage",
         "capacity_per_day",
         "changeover_loss_units",
         "daily_operating_cost",
-    ]
-    assert list(bundle.orders.columns) == [
+        "changeover_cost",
+        "changeover_min",
+        "supported_sizes",
+    }.issubset(bundle.lines.columns)
+    assert {
         "order_id",
         "customer_id",
         "customer_tier",
@@ -127,8 +132,14 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "priority_weight",
         "late_penalty_per_unit",
         "min_fill_rate",
-    ]
-    assert list(bundle.po_arrivals.columns) == [
+        "testing_lead_days",
+        "customs_lead_days",
+        "is_deadline_negotiable",
+        "max_extension_days",
+        "etd_day",
+        "ready_by_day",
+    }.issubset(bundle.orders.columns)
+    assert {
         "po_id",
         "item_id",
         "supplier_id",
@@ -137,8 +148,20 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "shipping_mode",
         "distance_km",
         "port_congestion_idx",
-    ]
+        "reported_delay_days",
+        "delay_reason",
+        "reported_by_dept",
+    }.issubset(bundle.po_arrivals.columns)
     assert {"scheduled_days", "actual_days", "delay_days"}.issubset(bundle.supplier_history.columns)
+
+    # Verify v2.0 safe fallback defaults on legacy v0.1 CSVs
+    assert (bundle.orders["testing_lead_days"] == 0).all()
+    assert (bundle.orders["customs_lead_days"] == 0).all()
+    assert (bundle.orders["is_deadline_negotiable"] == True).all()
+    assert (bundle.orders["max_extension_days"] == 3).all()
+    assert (bundle.lines["changeover_cost"] == 17000.0).all()
+    assert (bundle.po_arrivals["reported_delay_days"] == 0).all()
+    assert (bundle.po_arrivals["delay_reason"] == "None").all()
 
     assert len(bundle.lines[bundle.lines["stage"] == "SF"]) == 2
     assert len(bundle.lines[bundle.lines["stage"] == "FG"]) == 3

@@ -1,0 +1,103 @@
+# AI-APS Backend Service Contract (v2.0.0)
+
+> **Owner:** AI System Lead (`AI_SYSTEM` — branch `ai_system`)  
+> **Consumers:** Member 2 (Web App Frontend/Backend) & Member 1 (Data Lead)  
+> **Frozen Date:** `2026-12-16` *(Day 1 Sprint Deliverable)*  
+> **Sample Payloads:**
+> - [`sample_daily_summary_data2.json`](./sample_daily_summary_data2.json) *(from official `data_2/` Excel workbooks, `current_day=5`)*
+> - [`sample_reschedule_data2.json`](./sample_reschedule_data2.json) *(full reschedule response on `data_2/`, `current_day=5`)*
+> - [`sample_reschedule_v1.json`](./sample_reschedule_v1.json) *(backward-compatible response on `data/odm_tv_v1/` CSVs)*
+
+---
+
+## 1. Python Service Entrypoints (`src/solver/service.py`)
+
+Both functions are **stateless**, **thread-safe**, and return **strictly JSON-serializable** Python `dict` objects (verified with `json.dumps(..., allow_nan=False)`).
+
+### 1.1. `get_daily_summary(data_dir="data_2", current_day=0) -> dict`
+Powers Web App **`GET /api/dashboard/daily-summary`**.
+
+- **Parameters:**
+  - `data_dir` (`str | Path`): Directory containing either the 4 official `data_2/*.xlsx` workbooks or CSV tables (`data/odm_tv_v1/`).
+  - `current_day` (`int`, default `0`): Day index relative to `planning_start_date`. Only `material_plan_updates` with `update_day <= current_day` are surfaced in `active_delay_alerts`.
+- **Top-Level Response Keys:**
+  - `contract_version`, `data_dir`, `source_format` (`"excel_data2" | "csv_v2" | "csv_v1"`), `planning_start_date`, `current_day`, `current_date`, `horizon_days`, `counts`, `lines`, `active_delay_alerts`, `synthetic_data_disclosure`.
+
+### 1.2. `run_daily_reschedule(...) -> dict`
+Powers Web App **`POST /api/reschedule`**.
+
+```python
+from src.solver.service import run_daily_reschedule
+
+payload = run_daily_reschedule(
+    data_dir="data_2",
+    current_day=5,
+    delay_overrides={"PO0006": 2},        # Optional: keyed by po_id OR material_id (e.g. "RM_DRV_IC")
+    weight_overrides={"ORD023": 3.0},     # Optional: priority weight multiplier keyed by order_id OR customer_id
+    deadline_extensions={"ORD007": 2},    # Optional: +k day extension keyed by order_id OR customer_id
+    selected_option="Option B",           # "Option A" | "Option B" | "Option C"
+    horizon_days=None,                    # Optional horizon override
+    max_time_in_seconds=2.0,              # Per-option concurrent CP-SAT budget
+    use_ml_predictor=False,               # Optional auxiliary P50/P80/P90 arrival predictor (when supplier_history exists)
+)
+```
+
+---
+
+## 2. Canonical Response Schema (`run_daily_reschedule`)
+
+| Top-Level Key | Type | Purpose & Web App Screen |
+| :--- | :--- | :--- |
+| `contract_version` | `string` | SemVer contract identifier (`"2.0.0"`). |
+| `metadata` | `object` | Run context (`source_format`, `planning_start_date`, `current_day`, `current_date`, `horizon_days`, `selected_option`, `solver_status`, `solver_runtime_sec`, `total_runtime_sec`, `active_delay_alerts`, `applied_overrides`, `synthetic_data_disclosure`). |
+| `schedules` | `array<object>` | Daily line-by-line production blocks for `selected_option` (`line_id, stage, day, date, item_id, size_inch, start_qty, good_qty, is_changeover, changeover_cost_usd`). Powers **Screen 1–2 Gantt Chart**. |
+| `cost_summary` | `object` | Monetary KPI card totals (`currency, total_cost, changeover_cost_total, late_penalty_cost_total, holding_cost_total, total_changeovers, overall_otd_pct, cost_saved_vs_sap_static, cost_saved_pct_vs_sap_static`). |
+| `order_status` | `array<object>` | Per-order delivery & buffer breakdown (`order_id, customer_id, customer_tier, customer_segment, fg_id, qty, raw_delivery_due_day, raw_delivery_due_date, testing_lead_days, customs_lead_days, effective_assembly_due_day, effective_assembly_due_date, extension_days, weight_multiplier, is_deadline_negotiable, max_extension_days, projected_completion_day, on_time_qty, shortfall_qty, horizon_filled_qty, fill_rate_pct, contract_penalty, negotiation_recommendation`). |
+| `negotiation_candidates` | `array<object>` | Ranked top-5 bottleneck orders eligible for client deadline negotiation (`order_id, customer_id, fg_id, shortfall_qty, contract_penalty, suggested_extension_days, max_extension_days, projected_cost_saving_est, rationale`). Powers **Screen 3–4 Negotiation Drawer**. |
+| `tradeoff_options` | `object` | Keyed by `"Option A"`, `"Option B"`, `"Option C"`; each holds `scenario_name, short_code, status, arrival_mode, runtime_sec, cost_summary, kpis`. |
+| `sap_baseline_comparison` | `array<object>` | Uniform comparison rows for `SAP Static`, `FCFS`, `Option A`, `Option B`, `Option C` (`method, short_code, status, overall_otd_pct, vip_otd_pct, std_otd_pct, eco_otd_pct, total_cost_usd, changeover_cost_usd, late_penalty_cost_usd, holding_cost_usd, total_changeovers, schedule_stability_pct, solver_runtime_sec`). |
+| `explanation_text` | `string` | 100% deterministic offline Markdown briefing quoting exact CP-SAT & evaluator figures. |
+| `explanation_bullets` | `array<string>` | Concise bullet strings for UI summary cards. |
+
+---
+
+## 3. Minimal FastAPI Wrapper Example (For Member 2)
+
+```python
+from fastapi import FastAPI
+from pydantic import BaseModel
+from src.solver.service import get_daily_summary, run_daily_reschedule
+
+app = FastAPI(title="ODM TV AI-APS Companion API")
+
+class RescheduleRequest(BaseModel):
+    data_dir: str = "data_2"
+    current_day: int = 0
+    delay_overrides: dict[str, int] | None = None
+    weight_overrides: dict[str, float] | None = None
+    deadline_extensions: dict[str, int] | None = None
+    selected_option: str = "Option B"
+
+@app.get("/api/dashboard/daily-summary")
+def daily_summary(data_dir: str = "data_2", current_day: int = 0):
+    return get_daily_summary(data_dir=data_dir, current_day=current_day)
+
+@app.post("/api/reschedule")
+def reschedule(req: RescheduleRequest):
+    return run_daily_reschedule(
+        data_dir=req.data_dir,
+        current_day=req.current_day,
+        delay_overrides=req.delay_overrides,
+        weight_overrides=req.weight_overrides,
+        deadline_extensions=req.deadline_extensions,
+        selected_option=req.selected_option,
+    )
+```
+
+---
+
+## 4. Data Schema Compatibility Guarantees (For Member 1)
+
+`load_odm_bundle(data_dir)` in `src/solver/cpsat_rescheduler.py` automatically detects:
+1. **Official 4-Workbook Excel (`data_2/*.xlsx`)** via `src/solver/data2_loader.py` (normalizing Excel dates/serials relative to `cau_hinh.planning_start_date`, mapping Unicode Vietnamese segments/statuses/delay reasons cleanly, and preserving `line_calendar`, `shipments`, `production_plan`, `customers`, `changeover_cost`, and `cost_parameters`).
+2. **CSV Directory (`data/odm_tv_v1/` or future v2.0 CSVs)**, automatically injecting safe v2.0 defaults (`testing_lead_days=0`, `customs_lead_days=0`, `is_deadline_negotiable=True`, `max_extension_days=3`, `changeover_cost=17000.0`, `reported_delay_days=0`, `delay_reason="None"`) for any column not yet present.

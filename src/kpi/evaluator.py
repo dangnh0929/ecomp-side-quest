@@ -306,20 +306,50 @@ def evaluate_schedule(
     shared_consumed_total = 0
     shared_supply_total = 0
 
+    # Pre-aggregate PO arrivals and FG on-time due shipments in O(N + H)
+    po_pre_by_item: dict[str, int] = {}
+    po_day_by_item: dict[str, list[int]] = {}
+    for r_po in eval_po_df.itertuples(index=False):
+        k_po = str(r_po.item_id)
+        arr_d = int(getattr(r_po, arr_col))
+        q_po = int(r_po.qty)
+        if arr_d <= 0:
+            po_pre_by_item[k_po] = po_pre_by_item.get(k_po, 0) + q_po
+        elif arr_d < H:
+            arr_list = po_day_by_item.setdefault(k_po, [0] * H)
+            arr_list[arr_d] += q_po
+
+    fg_shipped_by_day: dict[str, list[int]] = {}
+    fg_shipped_pre: dict[str, int] = {}
+    for r_of in order_fulfillment_df.itertuples(index=False):
+        k_fg = str(r_of.fg_id)
+        due_d = int(r_of.due_day)
+        ot_q = int(r_of.on_time_units)
+        if due_d <= 0:
+            fg_shipped_pre[k_fg] = fg_shipped_pre.get(k_fg, 0) + ot_q
+        elif due_d < H:
+            s_list = fg_shipped_by_day.setdefault(k_fg, [0] * H)
+            s_list[due_d] += ot_q
+
     for item_id in info.index:
         k = str(item_id)
         k_type = typ[k]
-        k_pos = eval_po_df[eval_po_df["item_id"] == k]
+        k_oh = oh.get(k, 0)
+        k_hold = hold_cost[k]
+        k_parents = bom_parents_map.get(k, [])
+        k_po_days = po_day_by_item.get(k)
+        k_fg_ship_days = fg_shipped_by_day.get(k)
 
         if k in shared_children:
             tot_cons_k = sum(
                 q_per * starts_by_id_day.get((p_id, d), 0)
                 for d in range(H)
-                for (p_id, q_per) in bom_parents_map.get(k, [])
+                for (p_id, q_per) in k_parents
             )
+            tot_po_k = po_pre_by_item.get(k, 0) + (sum(k_po_days) if k_po_days is not None else 0)
             tot_sup_k = (
-                oh.get(k, 0)
-                + int(k_pos[k_pos[arr_col] <= H - 1]["qty"].sum())
+                k_oh
+                + tot_po_k
                 + (
                     sum(good_by_id_day.get((k, d), 0) for d in range(H - lag.get(k, 0)))
                     if k_type == "SF"
@@ -329,40 +359,36 @@ def evaluate_schedule(
             shared_consumed_total += tot_cons_k
             shared_supply_total += tot_sup_k
 
-        # Track daily end-of-day physical inventory
-        for d in range(H):
-            cum_po = int(k_pos[k_pos[arr_col] <= d]["qty"].sum())
-            if k_type in ("RM", "SF"):
-                cum_prod = (
-                    sum(good_by_id_day.get((k, tau), 0) for tau in range(d + 1))
-                    if k_type == "SF"
-                    else 0
-                )
-                cum_cons = sum(
-                    q_per * starts_by_id_day.get((p_id, tau), 0)
-                    for tau in range(d + 1)
-                    for (p_id, q_per) in bom_parents_map.get(k, [])
-                )
-                eod_inv = max(0, oh.get(k, 0) + cum_po + cum_prod - cum_cons)
-            else:
-                # FG inventory net of on-time order shipments at due_day
-                cum_prod = sum(good_by_id_day.get((k, tau), 0) for tau in range(d + 1))
-                due_shipped = int(
-                    order_fulfillment_df[
-                        (order_fulfillment_df["fg_id"] == k)
-                        & (order_fulfillment_df["due_day"] <= d)
-                    ]["on_time_units"].sum()
-                )
-                eod_inv = max(0, oh.get(k, 0) + cum_prod - due_shipped)
+        # Track daily end-of-day physical inventory in O(H)
+        cum_po = po_pre_by_item.get(k, 0)
+        cum_prod = 0
+        cum_cons = 0
+        due_shipped = fg_shipped_pre.get(k, 0)
+        is_shared = k in shared_children
 
-            daily_h_cost = hold_cost[k] * eod_inv
+        for d in range(H):
+            if d > 0 and k_po_days is not None:
+                cum_po += k_po_days[d]
+            if k_type in ("RM", "SF"):
+                if k_type == "SF":
+                    cum_prod += good_by_id_day.get((k, d), 0)
+                for p_id, q_per in k_parents:
+                    cum_cons += q_per * starts_by_id_day.get((p_id, d), 0)
+                eod_inv = max(0, k_oh + cum_po + cum_prod - cum_cons)
+            else:
+                cum_prod += good_by_id_day.get((k, d), 0)
+                if d > 0 and k_fg_ship_days is not None:
+                    due_shipped += k_fg_ship_days[d]
+                eod_inv = max(0, k_oh + cum_prod - due_shipped)
+
+            daily_h_cost = k_hold * eod_inv
             total_holding_cost += daily_h_cost
             inv_rows.append(
                 {
                     "day": d,
                     "item_id": k,
                     "type": k_type,
-                    "is_shared_bom": k in shared_children,
+                    "is_shared_bom": is_shared,
                     "eod_inventory": eod_inv,
                     "holding_cost": round(daily_h_cost, 2),
                 }
