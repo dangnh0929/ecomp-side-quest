@@ -49,6 +49,24 @@ Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concret
 
 ## 3. Chronological Development History
 
+### `[2026-12-20]` — Day 5 Complete: Automated Benchmark Suite & Frozen Master Experimental Tables
+- **Branch / Commit:** `ai_system` *(builds on Day 4 commit `81e59c6`; uncommitted — ready for review/commit)*
+- **Files Touched:** `src/kpi/run_benchmarks.py` *(new)*, `tests/test_day5_benchmarks_freeze.py` *(new)*, `report/tables/benchmark_demo_stories.csv` *(new)*, `report/tables/benchmark_rolling_30d.csv` *(new)*, `report/tables/benchmark_rolling_30d_summary.csv` *(new)*, `report/tables/negotiation_sensitivity.csv` *(new)*, `report/tables/benchmark_scalability.csv` *(new)*, `report/tables/headline_summary.json` *(new)*, `report/tables/HEADLINE_RESULTS.md` *(new)*, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
+- **What Changed:**
+  - **Automated Benchmark Suite (`src/kpi/run_benchmarks.py`):** Built reproducible CLI runner benchmarking all 5 methods (`Legacy SAP Static`, `FCFS`, `Option A`, `Option B`, `Option C`) across 4 suites: (1) 3 Showcase Demo Stories + Official 84-day `data_2` Excel dataset, (2) 30-day rolling daily simulation on `110,000` TVs/month with 5 scheduled exogenous material delay shocks, (3) `4×3` Negotiation Sensitivity Matrix (`Extension 0..+3d × Weight 1x/2x/5x` + `strict_lock=True` refusal row), and (4) Runtime Scalability benchmark (`3.8k → 110k` units/month).
+  - **Frozen Master CSVs & Cross-Team Headline Report (`report/tables/`):** Exported all 5 CSV tables, `headline_summary.json`, and `HEADLINE_RESULTS.md` with explicit `ecomp2027` synthetic data disclosure so M1, M2, and M3 quote 100% identical numbers:
+    - **Story A (Delay Swap):** `Option B` `100.0%` OTD, saves **`\$23,348.45` (`+52.53%`)** vs. SAP Static (`0.54s`).
+    - **Story B (Urgent Penalty):** `Option B` `100.0%` OTD, saves **`\$23,655.65` (`+39.18%`)** vs. SAP Static (`0.94s`).
+    - **Story C (Shared-BOM Shock):** `Option B` `55.56%` OTD (0 crashes), saves **`\$109,047.50` (`+77.36%`)** vs. SAP Static (`1.16s`).
+    - **Official `data_2` (84-Day, 56,355 TVs):** `Option B` `90.91%` OTD (`+19.47 pp`), saves **`\$28,736.10` (`+23.65%`)** vs. SAP Static.
+    - **30-Day Rolling (`110,000` TVs/mo):** `Option B` `97.58%` OTD (`+7.99 pp`), saves **`\$481,435.94` (`+58.29%`)** vs. SAP Static (`\$825,985 → \$344,549`), `91.11%` stability, `mean 2.04s / p95 2.43s` runtime (`3,160×` speedup vs. `3.5h` manual SAP/Excel rework).
+    - **Negotiation Sensitivity:** `+3d` extension saves **`\$16,980.00`** vs. client refusal (avoiding 1×`\$17,000` switch) and **`\$4,990.00`** vs. baseline.
+  - **Frozen Artifact Integrity Tests (`tests/test_day5_benchmarks_freeze.py`):** Added 4 unit tests validating file existence, schema completeness, positive cost savings, sensitivity crossover proof, `< 5s` scalability, and live reproducibility.
+- **Verification & Runtime:**
+  - Command: `conda deactivate; .\.venv\Scripts\python.exe -m pytest tests/test_day5_benchmarks_freeze.py -v`
+  - Result / Solve Time: **4/4 Day 5 tests passed** (full benchmark freeze ran in `110.24s`).
+- **Next Step:** Day 6 (`Dec 21`): Sync `docs/theory_v0.1.md` to v2.0 notation/equations and draft **Chapter 2** (`3.0 pages`: *E-Business Technology & AI Rescheduling Innovation*).
+
 ### `[2026-12-19]` — Day 4 Complete: Legacy SAP Static Baseline, Deterministic Swap Narrator v2 & End-to-End Integration Suite
 - **Branch / Commit:** `ai_system` *(builds on Day 3 commit `a297e8b`; uncommitted — ready for review/commit)*
 - **Files Touched:** `src/solver/baselines.py`, `src/explain/trade_off_narrator.py`, `src/solver/service.py`, `src/solver/cpsat_rescheduler.py`, `src/solver/data2_loader.py`, `tests/test_feasibility.py`, `tests/test_day4_sap_narrator_and_e2e.py` *(new)*, `docs/contracts/API_CONTRACT_V2.md`, `docs/contracts/sample_reschedule_data2.json`, `docs/contracts/sample_reschedule_v1.json`, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`

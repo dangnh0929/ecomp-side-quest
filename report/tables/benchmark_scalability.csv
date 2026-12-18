@@ -1,0 +1,5 @@
+profile,orders_count,horizon_days,total_units,monthly_equivalent_units,auto_lot_size,capacity_mode,status,Solver_Runtime_Sec,Manual_SAP_Hours_Equiv,Speedup_vs_Manual_3_5h_x,OTD_Pct,VIP_OTD_Pct,Total_Disruption_Cost_USD
+v1_Small_3.8k,18,14,3950,8464,1,unit,FEASIBLE,3.997,3.5,3152.4,80.2,97.29,452938.36
+Mid_Factory_33k_mo,7,30,33000,33000,50,unit,FEASIBLE,3.987,3.5,3160.3,99.1,100.0,192675.58
+Official_Data2_56k_84d,40,84,56355,20127,10,seconds,FEASIBLE,4.378,3.5,2878.0,90.91,90.32,93196.72
+Factory_Scale_110k_mo,7,30,110000,110000,100,unit,FEASIBLE,3.987,3.5,3160.3,97.13,95.16,434847.27

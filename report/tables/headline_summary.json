@@ -1,0 +1,62 @@
+{
+  "frozen_date": "2026-12-20",
+  "disclosure": "Disclosure (ecomp2027 Compliance): All experimental tables in report/tables/ are generated exclusively from publicly calibrated synthetic ODM TV manufacturing datasets containing zero confidential corporate records.",
+  "total_benchmark_wall_sec": 110.24,
+  "stories_option_b_vs_sap": {
+    "Story_A_Delay_Swap": {
+      "otd_pct": 100.0,
+      "cost_saved_usd": 23348.45,
+      "cost_saved_pct": 52.53,
+      "runtime_sec": 0.542
+    },
+    "Story_B_Urgent_Negotiation": {
+      "otd_pct": 100.0,
+      "cost_saved_usd": 23655.65,
+      "cost_saved_pct": 39.18,
+      "runtime_sec": 0.94
+    },
+    "Story_C_Shared_BOM_Shock": {
+      "otd_pct": 55.56,
+      "cost_saved_usd": 109047.5,
+      "cost_saved_pct": 77.36,
+      "runtime_sec": 1.156
+    },
+    "Official_Data2_84d": {
+      "otd_pct": 90.91,
+      "cost_saved_usd": 28736.1,
+      "cost_saved_pct": 23.65,
+      "runtime_sec": 6.321
+    }
+  },
+  "rolling_30d_110k_option_b_vs_sap": {
+    "sap_final_cost_usd": 825984.82,
+    "option_b_final_cost_usd": 344548.88,
+    "cost_saved_usd": 481435.94,
+    "cost_saved_pct": 58.29,
+    "sap_final_otd_pct": 89.59,
+    "option_b_final_otd_pct": 97.58,
+    "mean_runtime_sec": 2.038,
+    "p95_runtime_sec": 2.429,
+    "mean_stability_pct": 91.11
+  },
+  "negotiation_sensitivity_highlight": {
+    "refusal_total_cost_usd": 34440.0,
+    "ext_3d_total_cost_usd": 17460.0,
+    "saved_vs_refusal_usd": 16980.0,
+    "saved_vs_baseline_usd": 4990.0,
+    "changeover_saved_usd": 17000.0
+  },
+  "scalability_110k": {
+    "monthly_units": 110000,
+    "auto_lot_size": 100,
+    "runtime_sec": 3.987,
+    "speedup_vs_manual_3_5h_x": 3160.3
+  },
+  "output_files": [
+    "report\\tables\\benchmark_demo_stories.csv",
+    "report\\tables\\benchmark_rolling_30d.csv",
+    "report\\tables\\benchmark_rolling_30d_summary.csv",
+    "report\\tables\\negotiation_sensitivity.csv",
+    "report\\tables\\benchmark_scalability.csv"
+  ]
+}
