@@ -223,6 +223,12 @@ def apply_v2_defaults_to_tables(
         )
     if "partial_allowed" not in orders_df.columns:
         orders_df["partial_allowed"] = True
+    if "weight_multiplier" not in orders_df.columns:
+        orders_df["weight_multiplier"] = 1.0
+    if "strict_deadline_lock" not in orders_df.columns:
+        orders_df["strict_deadline_lock"] = False
+    if "extension_days" not in orders_df.columns:
+        orders_df["extension_days"] = 0
 
     # 4. PO arrivals v2.0 defaults
     if "reported_delay_days" not in po_df.columns:

@@ -45,6 +45,11 @@ from src.solver.data2_loader import (
     DEFAULT_CHANGEOVER_COST_USD,
     apply_observed_material_updates,
 )
+from src.solver.negotiation import (
+    _clone_bundle_with_orders,
+    apply_negotiation_overrides,
+    recommend_deadline_negotiations,
+)
 
 
 CONTRACT_VERSION = "2.0.0"
@@ -159,40 +164,17 @@ def _resolve_delay_overrides(
 
 def _apply_order_overrides(
     orders_df: pd.DataFrame,
-    weight_overrides: dict[str, float] | None,
+    weight_overrides: dict[str, float | dict[str, Any]] | None,
     deadline_extensions: dict[str, int] | None,
-) -> tuple[pd.DataFrame, dict[str, float], dict[str, int]]:
-    """Apply non-mutating priority weight multipliers and deadline extensions to ``orders_df``."""
-    df = orders_df.copy()
-    applied_weights: dict[str, float] = {}
-    applied_extensions: dict[str, int] = {}
-
-    weight_overrides = weight_overrides or {}
-    deadline_extensions = deadline_extensions or {}
-
-    for idx, row in df.iterrows():
-        oid = str(row["order_id"])
-        cid = str(row["customer_id"])
-
-        mult = weight_overrides.get(oid, weight_overrides.get(cid, 1.0))
-        mult_f = float(mult)
-        if mult_f != 1.0:
-            base_w = int(row["priority_weight"])
-            df.at[idx, "priority_weight"] = max(1, int(round(base_w * mult_f)))
-            applied_weights[oid] = mult_f
-
-        ext = deadline_extensions.get(oid, deadline_extensions.get(cid, 0))
-        ext_i = int(ext)
-        if ext_i != 0:
-            new_due = max(0, int(row["due_day"]) + ext_i)
-            df.at[idx, "due_day"] = new_due
-            if "etd_day" in df.columns:
-                df.at[idx, "etd_day"] = max(0, int(row["etd_day"]) + ext_i)
-            if "ready_by_day" in df.columns:
-                df.at[idx, "ready_by_day"] = max(0, int(row["ready_by_day"]) + ext_i)
-            applied_extensions[oid] = ext_i
-
-    return df, applied_weights, applied_extensions
+    strict_locks: set[str] | list[str] | dict[str, bool] | None = None,
+) -> tuple[pd.DataFrame, dict[str, float], dict[str, int], dict[str, bool]]:
+    """Apply non-mutating priority weight multipliers, strict locks, and deadline extensions."""
+    return apply_negotiation_overrides(
+        orders_df=orders_df,
+        weight_overrides=weight_overrides,
+        deadline_extensions=deadline_extensions,
+        strict_locks=strict_locks,
+    )
 
 
 def _run_sap_static_baseline_preview(
@@ -283,11 +265,13 @@ def _build_cost_summary(
     bundle: ODMDataBundle,
     sap_total_cost: float | None = None,
 ) -> dict[str, Any]:
-    """Assemble standardized monetary cost summary for a single evaluated schedule."""
-    chg_cost_usd, chg_events, _ = _compute_line_changeover_metrics(report.executed_schedule_df, bundle)
-    late_pen_usd = round(float(report.kpi_summary["SLA_Penalty_Cost_USD"]), 2)
-    holding_usd = round(float(report.kpi_summary["Holding_Cost_USD"]), 2)
-    total_cost = round(chg_cost_usd + late_pen_usd + holding_usd, 2)
+    """Assemble standardized monetary cost summary directly from ``evaluator.py`` KPIs."""
+    ks = report.kpi_summary
+    chg_cost_usd = round(float(ks["Changeover_Cost_USD"]), 2)
+    late_pen_usd = round(float(ks["SLA_Penalty_Cost_USD"]), 2)
+    holding_usd = round(float(ks["Holding_Cost_USD"]), 2)
+    total_cost = round(float(ks["Total_Disruption_Cost_USD"]), 2)
+    chg_events = int(ks["Total_Changeovers"])
 
     saved_vs_sap = round(sap_total_cost - total_cost, 2) if sap_total_cost is not None else 0.0
     saved_pct = (
@@ -302,9 +286,9 @@ def _build_cost_summary(
         "changeover_cost_total": chg_cost_usd,
         "late_penalty_cost_total": late_pen_usd,
         "holding_cost_total": holding_usd,
-        "total_changeovers": int(report.kpi_summary["Total_Changeovers"]),
+        "total_changeovers": chg_events,
         "changeover_events_priced": chg_events,
-        "overall_otd_pct": float(report.kpi_summary["OTD_Pct"]),
+        "overall_otd_pct": float(ks["OTD_Pct"]),
         "cost_saved_vs_sap_static": saved_vs_sap,
         "cost_saved_pct_vs_sap_static": saved_pct,
     }
@@ -355,22 +339,23 @@ def _estimate_projected_completion_days(
     return completion_map
 
 
-def _build_order_status_and_negotiation(
+def _build_order_status_list(
     report: EvaluationReport,
     bundle: ODMDataBundle,
     applied_weights: dict[str, float],
     applied_extensions: dict[str, int],
+    applied_locks: dict[str, bool],
+    negotiation_candidates: list[dict[str, Any]],
     horizon_days: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Build per-order status records and ranked client deadline-negotiation candidates."""
+) -> list[dict[str, Any]]:
+    """Build per-order status records enriched with solver-verified negotiation recommendations."""
     orders_meta = bundle.orders.set_index("order_id")
     completion_map = _estimate_projected_completion_days(
         report.executed_schedule_df, bundle, horizon_days
     )
+    cand_by_oid = {str(c["order_id"]): c for c in negotiation_candidates}
 
     order_status_list: list[dict[str, Any]] = []
-    candidates: list[dict[str, Any]] = []
-
     for r in report.order_fulfillment_df.itertuples(index=False):
         oid = str(r.order_id)
         meta = orders_meta.loc[oid]
@@ -379,41 +364,23 @@ def _build_order_status_and_negotiation(
         raw_due = int(meta.get("etd_day", r.due_day))
         eff_due = int(meta.get("ready_by_day", max(0, raw_due - test_days - customs_days)))
         is_neg = bool(meta.get("is_deadline_negotiable", True))
+        is_locked = bool(applied_locks.get(oid, bool(meta.get("strict_deadline_lock", False))))
         max_ext = int(meta.get("max_extension_days", 3))
         shortfall = int(r.late_or_unfilled_units)
         pen_cost = round(float(r.sla_penalty_cost), 2)
         proj_day = completion_map.get(oid)
 
-        if shortfall > 0 and is_neg and max_ext > 0:
-            if proj_day is not None and proj_day > raw_due:
-                req_ext = min(max_ext, max(1, proj_day - raw_due))
-            else:
-                req_ext = min(max_ext, 2)
+        if oid in cand_by_oid:
+            cand = cand_by_oid[oid]
             rec_text = (
-                f"Negotiate +{req_ext}d deadline extension (shortfall {shortfall:,} units, "
-                f"penalty ${pen_cost:,.2f})"
+                f"Negotiate +{cand['suggested_extension_days']}d deadline extension "
+                f"(projected cost saving ${cand['projected_cost_saving']:,.2f})"
             )
-            saving_est = round(pen_cost * min(1.0, req_ext / max(1, max_ext)), 2)
-            candidates.append(
-                {
-                    "order_id": oid,
-                    "customer_id": str(r.customer_id),
-                    "customer_tier": str(r.customer_tier),
-                    "fg_id": str(r.fg_id),
-                    "qty": int(r.qty),
-                    "shortfall_qty": shortfall,
-                    "contract_penalty": pen_cost,
-                    "current_due_day": raw_due,
-                    "effective_assembly_due_day": eff_due,
-                    "suggested_extension_days": int(req_ext),
-                    "max_extension_days": max_ext,
-                    "projected_cost_saving_est": saving_est,
-                    "rationale": (
-                        f"Order {oid} ({r.customer_id}, {r.fg_id}) has {shortfall:,} late units; "
-                        f"a +{req_ext}-day extension can avoid up to ${saving_est:,.2f} in SLA penalty "
-                        f"and reduce emergency model switching."
-                    ),
-                }
+        elif is_locked:
+            rec_text = "Strict contractual deadline locked (priority boosted)"
+        elif shortfall > 0 and is_neg and max_ext > 0:
+            rec_text = (
+                f"Negotiation candidate (shortfall {shortfall:,} units, penalty ${pen_cost:,.2f})"
             )
         elif shortfall > 0:
             rec_text = "Strict contractual deadline (consider priority weight override)"
@@ -436,6 +403,7 @@ def _build_order_status_and_negotiation(
                 "effective_assembly_due_date": _day_to_iso(bundle.planning_start_date, eff_due),
                 "extension_days": int(applied_extensions.get(oid, 0)),
                 "weight_multiplier": float(applied_weights.get(oid, 1.0)),
+                "strict_deadline_lock": is_locked,
                 "is_deadline_negotiable": is_neg,
                 "max_extension_days": max_ext,
                 "projected_completion_day": proj_day,
@@ -453,8 +421,7 @@ def _build_order_status_and_negotiation(
             }
         )
 
-    candidates.sort(key=lambda c: (-c["contract_penalty"], -c["shortfall_qty"], c["order_id"]))
-    return order_status_list, candidates[:5]
+    return order_status_list
 
 
 def get_daily_summary(
@@ -508,14 +475,16 @@ def run_daily_reschedule(
     data_dir: str | Path = "data_2",
     current_day: int = 0,
     delay_overrides: dict[str, int] | None = None,
-    weight_overrides: dict[str, float] | None = None,
+    weight_overrides: dict[str, float | dict[str, Any]] | None = None,
     deadline_extensions: dict[str, int] | None = None,
     *,
+    strict_locks: set[str] | list[str] | dict[str, bool] | None = None,
     selected_option: str = "Option B",
     horizon_days: int | None = None,
     max_time_in_seconds: float = 2.0,
     use_ml_predictor: bool = False,
     lot_size: int | None = None,
+    run_negotiation_counterfactuals: bool = True,
 ) -> dict[str, Any]:
     """Stateless daily rescheduling entrypoint returning the canonical v2.0 JSON contract.
 
@@ -557,11 +526,15 @@ def run_daily_reschedule(
     )
     bundle.po_arrivals = po_updated
 
-    # 2. Apply order-level negotiation extensions & priority weight overrides
-    orders_updated, applied_weights, applied_extensions = _apply_order_overrides(
-        bundle.orders, weight_overrides, deadline_extensions
+    # 2. Apply order-level negotiation extensions, strict contractual locks & priority weight overrides
+    orders_no_ext, _, _, _ = _apply_order_overrides(
+        bundle.orders, weight_overrides, None, strict_locks=strict_locks
+    )
+    orders_updated, applied_weights, applied_extensions, applied_locks = _apply_order_overrides(
+        bundle.orders, weight_overrides, deadline_extensions, strict_locks=strict_locks
     )
     bundle.orders = orders_updated
+    bundle_strict_no_ext = _clone_bundle_with_orders(bundle, orders_no_ext)
 
     # 3. Resolve interactive delay overrides (PO-level or material-level)
     resolved_delays = _resolve_delay_overrides(bundle.po_arrivals, delay_overrides, current_day=t0)
@@ -624,8 +597,8 @@ def run_daily_reschedule(
 
     # 7. Solve Option A, Option B, Option C concurrently (CP-SAT releases GIL in C++)
     option_time_cap = min(max(float(max_time_in_seconds), 1.5 if H > 40 else 0.5), 10.0)
-    if H > 40 and option_time_cap < 3.0:
-        option_time_cap = 3.0
+    if H > 40 and option_time_cap < 3.5:
+        option_time_cap = 3.5
 
     def _solve_one(opt_key: str) -> tuple[str, ScheduleResult]:
         base_preset: ScenarioWeights = SCENARIO_PRESETS[opt_key]
@@ -634,8 +607,15 @@ def run_daily_reschedule(
             if po_predictions is not None
             else replace(base_preset, arrival_mode="planned")
         )
+        # Option A enforces zero deadline extension when extensions were requested for Option B/C
+        use_no_ext = bool(
+            applied_extensions
+            and not base_preset.allow_deadline_extensions
+            and selected_option != opt_key
+        )
+        opt_bundle = bundle_strict_no_ext if use_no_ext else bundle
         res = solve_cpsat_schedule(
-            bundle=bundle,
+            bundle=opt_bundle,
             po_predictions=po_predictions,
             weights=eff_weights,
             t0=t0,
@@ -643,10 +623,11 @@ def run_daily_reschedule(
             baseline_schedule_df=None,
             disruption_delays=resolved_delays,
             max_time_in_seconds=option_time_cap,
-            num_workers=4,
-            warm_start_schedule_df=warm_start_df,
+            num_workers=2,
+            warm_start_schedule_df=warm_start_df if not use_no_ext else None,
             lot_size=eff_lot_size,
             relative_gap_limit=0.01,
+            use_ml_risk_buffer=use_ml_predictor,
         )
         return opt_key, res
 
@@ -678,24 +659,34 @@ def run_daily_reschedule(
         arrival_mode=default_arrival_mode,  # type: ignore[arg-type]
         t0=t0,
         disruption_delays=resolved_delays,
+        use_ml_risk_buffer=use_ml_predictor,
     )
 
     sap_eval = evaluate_schedule(sap_res, bundle, realized_po_df=realized_po)
-    fcfs_eval = evaluate_schedule(fcfs_res, bundle, realized_po_df=realized_po)
+    sap_total_cost = float(sap_eval.kpi_summary["Total_Disruption_Cost_USD"])
     sap_cost_summary = _build_cost_summary(sap_eval, bundle, sap_total_cost=None)
-    sap_total_cost = float(sap_cost_summary["total_cost"])
+    fcfs_eval = evaluate_schedule(
+        fcfs_res, bundle, realized_po_df=realized_po, sap_total_cost_usd=sap_total_cost
+    )
 
     option_evals: dict[str, EvaluationReport] = {}
     option_costs: dict[str, dict[str, Any]] = {}
     for key in ("Option A", "Option B", "Option C"):
+        use_no_ext = bool(
+            applied_extensions
+            and not SCENARIO_PRESETS[key].allow_deadline_extensions
+            and selected_option != key
+        )
+        opt_bundle = bundle_strict_no_ext if use_no_ext else bundle
         rep = evaluate_schedule(
             option_results[key],
-            bundle,
+            opt_bundle,
             realized_po_df=realized_po,
             baseline_schedule_df=sap_res.schedule_df,
+            sap_total_cost_usd=sap_total_cost,
         )
         option_evals[key] = rep
-        option_costs[key] = _build_cost_summary(rep, bundle, sap_total_cost=sap_total_cost)
+        option_costs[key] = _build_cost_summary(rep, opt_bundle, sap_total_cost=sap_total_cost)
 
     sel_result = option_results[selected_option]
     sel_eval = option_evals[selected_option]
@@ -732,12 +723,34 @@ def run_daily_reschedule(
             }
         )
 
-    # 10. Order status & negotiation candidates
-    order_status_list, negotiation_candidates = _build_order_status_and_negotiation(
+    # 10. Solver-verified client deadline negotiation recommendations & per-order status
+    sel_preset = SCENARIO_PRESETS[selected_option]
+    sel_weights = (
+        sel_preset if po_predictions is not None else replace(sel_preset, arrival_mode="planned")
+    )
+    cf_time_cap = 2.8 if H > 40 else 0.8
+    negotiation_candidates = recommend_deadline_negotiations(
+        bundle=bundle,
+        base_result=sel_result,
+        base_report=sel_eval,
+        po_predictions=po_predictions,
+        weights=sel_weights,
+        t0=t0,
+        horizon_days=H,
+        disruption_delays=resolved_delays,
+        top_k=3,
+        candidate_extensions=(1, 2, 3),
+        max_eval_time_sec=cf_time_cap,
+        run_counterfactuals=run_negotiation_counterfactuals,
+        use_ml_risk_buffer=use_ml_predictor,
+    )
+    order_status_list = _build_order_status_list(
         report=sel_eval,
         bundle=bundle,
         applied_weights=applied_weights,
         applied_extensions=applied_extensions,
+        applied_locks=applied_locks,
+        negotiation_candidates=negotiation_candidates,
         horizon_days=H,
     )
 
@@ -822,7 +835,9 @@ def run_daily_reschedule(
         explanation_bullets.append(
             f"Top Negotiation Opportunity: {top_cand['order_id']} ({top_cand['customer_id']}, "
             f"{top_cand['fg_id']}) — request +{top_cand['suggested_extension_days']}d extension "
-            f"to save up to ${top_cand['projected_cost_saving_est']:,.2f}."
+            f"to save ${top_cand['projected_cost_saving']:,.2f} "
+            f"(changeover: ${top_cand['projected_changeover_saving']:,.2f}, "
+            f"SLA penalty: ${top_cand['projected_penalty_saving']:,.2f})."
         )
 
     total_wall = round(time.perf_counter() - wall_start, 3)
@@ -847,6 +862,7 @@ def run_daily_reschedule(
                 "delay_overrides": resolved_delays,
                 "weight_overrides": applied_weights,
                 "deadline_extensions": applied_extensions,
+                "strict_locks": applied_locks,
             },
             "synthetic_data_disclosure": SYNTHETIC_DATA_DISCLOSURE,
         },

@@ -11,8 +11,8 @@
     "solver_status": "FEASIBLE",
     "lot_size_used": 10,
     "capacity_mode": "seconds",
-    "solver_runtime_sec": 3.381,
-    "total_runtime_sec": 6.766,
+    "solver_runtime_sec": 4.204,
+    "total_runtime_sec": 10.667,
     "active_delay_alerts": [
       {
         "po_id": "PO0049",
@@ -26,7 +26,7 @@
         "new_eta_date": "2026-12-18",
         "reported_delay_days": 0,
         "delay_reason": "Port Congestion",
-        "delay_reason_raw": "tắc cảng",
+        "delay_reason_raw": "t\u1eafc c\u1ea3ng",
         "channel": "Logistics"
       },
       {
@@ -41,7 +41,7 @@
         "new_eta_date": "2026-12-22",
         "reported_delay_days": 5,
         "delay_reason": "Port Congestion",
-        "delay_reason_raw": "tắc cảng",
+        "delay_reason_raw": "t\u1eafc c\u1ea3ng",
         "channel": "Logistics"
       },
       {
@@ -56,7 +56,7 @@
         "new_eta_date": "2026-12-26",
         "reported_delay_days": 10,
         "delay_reason": "Carrier ETA Update",
-        "delay_reason_raw": "hãng tàu cập nhật ETA",
+        "delay_reason_raw": "h\u00e3ng t\u00e0u c\u1eadp nh\u1eadt ETA",
         "channel": "Logistics"
       },
       {
@@ -71,7 +71,7 @@
         "new_eta_date": "2026-12-31",
         "reported_delay_days": 1,
         "delay_reason": "Customs Clearance",
-        "delay_reason_raw": "chờ thông quan",
+        "delay_reason_raw": "ch\u1edd th\u00f4ng quan",
         "channel": "Logistics"
       },
       {
@@ -86,7 +86,7 @@
         "new_eta_date": "2026-12-31",
         "reported_delay_days": 1,
         "delay_reason": "Vessel Delay",
-        "delay_reason_raw": "tàu trễ lịch",
+        "delay_reason_raw": "t\u00e0u tr\u1ec5 l\u1ecbch",
         "channel": "Logistics"
       },
       {
@@ -101,7 +101,7 @@
         "new_eta_date": "2027-01-01",
         "reported_delay_days": 8,
         "delay_reason": "Customs Clearance",
-        "delay_reason_raw": "chờ thông quan",
+        "delay_reason_raw": "ch\u1edd th\u00f4ng quan",
         "channel": "Logistics"
       },
       {
@@ -116,7 +116,7 @@
         "new_eta_date": "2027-01-14",
         "reported_delay_days": 6,
         "delay_reason": "Carrier ETA Update",
-        "delay_reason_raw": "hãng tàu cập nhật ETA",
+        "delay_reason_raw": "h\u00e3ng t\u00e0u c\u1eadp nh\u1eadt ETA",
         "channel": "Logistics"
       },
       {
@@ -131,7 +131,7 @@
         "new_eta_date": "2027-01-21",
         "reported_delay_days": 7,
         "delay_reason": "Port Congestion",
-        "delay_reason_raw": "tắc cảng",
+        "delay_reason_raw": "t\u1eafc c\u1ea3ng",
         "channel": "Logistics"
       },
       {
@@ -146,7 +146,7 @@
         "new_eta_date": "2027-01-25",
         "reported_delay_days": 9,
         "delay_reason": "Carrier ETA Update",
-        "delay_reason_raw": "hãng tàu cập nhật ETA",
+        "delay_reason_raw": "h\u00e3ng t\u00e0u c\u1eadp nh\u1eadt ETA",
         "channel": "Logistics"
       },
       {
@@ -161,14 +161,15 @@
         "new_eta_date": "2027-01-28",
         "reported_delay_days": -1,
         "delay_reason": "Customs Clearance",
-        "delay_reason_raw": "chờ thông quan",
+        "delay_reason_raw": "ch\u1edd th\u00f4ng quan",
         "channel": "Logistics"
       }
     ],
     "applied_overrides": {
       "delay_overrides": {},
       "weight_overrides": {},
-      "deadline_extensions": {}
+      "deadline_extensions": {},
+      "strict_locks": {}
     },
     "synthetic_data_disclosure": "Disclosure (ecomp2027 Compliance): This demonstration operates exclusively on a publicly calibrated synthetic ODM TV manufacturing dataset containing zero confidential corporate records."
   },
@@ -228,8 +229,8 @@
       "date": "2026-12-20",
       "item_id": "SF_PANEL_55",
       "size_inch": 55,
-      "start_qty": 420,
-      "good_qty": 412,
+      "start_qty": 440,
+      "good_qty": 431,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -240,8 +241,8 @@
       "date": "2026-12-20",
       "item_id": "SF_PCBA_A",
       "size_inch": 0,
-      "start_qty": 1060,
-      "good_qty": 1049,
+      "start_qty": 1020,
+      "good_qty": 1010,
       "is_changeover": true,
       "changeover_cost_usd": 25.94
     },
@@ -252,8 +253,8 @@
       "date": "2026-12-20",
       "item_id": "SF_PANEL_55",
       "size_inch": 55,
-      "start_qty": 30,
-      "good_qty": 29,
+      "start_qty": 10,
+      "good_qty": 10,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -264,8 +265,8 @@
       "date": "2026-12-20",
       "item_id": "SF_PCBA_A",
       "size_inch": 0,
-      "start_qty": 830,
-      "good_qty": 822,
+      "start_qty": 870,
+      "good_qty": 861,
       "is_changeover": true,
       "changeover_cost_usd": 12.84
     },
@@ -3984,8 +3985,8 @@
       "date": "2027-02-08",
       "item_id": "SF_PCBA_B",
       "size_inch": 0,
-      "start_qty": 580,
-      "good_qty": 568,
+      "start_qty": 590,
+      "good_qty": 578,
       "is_changeover": true,
       "changeover_cost_usd": 25.94
     },
@@ -4524,8 +4525,8 @@
       "date": "2027-02-16",
       "item_id": "SF_PCBA_A",
       "size_inch": 0,
-      "start_qty": 1750,
-      "good_qty": 1732,
+      "start_qty": 1920,
+      "good_qty": 1900,
       "is_changeover": true,
       "changeover_cost_usd": 25.94
     },
@@ -4574,6 +4575,30 @@
       "size_inch": 55,
       "start_qty": 180,
       "good_qty": 175,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L1",
+      "stage": "SF",
+      "day": 65,
+      "date": "2027-02-17",
+      "item_id": "SF_PCBA_A",
+      "size_inch": 0,
+      "start_qty": 1920,
+      "good_qty": 1900,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L2",
+      "stage": "SF",
+      "day": 65,
+      "date": "2027-02-17",
+      "item_id": "SF_PANEL_65",
+      "size_inch": 65,
+      "start_qty": 420,
+      "good_qty": 407,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -4698,6 +4723,18 @@
       "changeover_cost_usd": 0.0
     },
     {
+      "line_id": "SF_L1",
+      "stage": "SF",
+      "day": 68,
+      "date": "2027-02-20",
+      "item_id": "SF_PCBA_A",
+      "size_inch": 0,
+      "start_qty": 1920,
+      "good_qty": 1900,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
       "line_id": "FG_L1",
       "stage": "FG",
       "day": 69,
@@ -4730,6 +4767,18 @@
       "size_inch": 55,
       "start_qty": 160,
       "good_qty": 154,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L1",
+      "stage": "SF",
+      "day": 69,
+      "date": "2027-02-21",
+      "item_id": "SF_PCBA_A",
+      "size_inch": 0,
+      "start_qty": 400,
+      "good_qty": 396,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -4802,6 +4851,30 @@
       "size_inch": 55,
       "start_qty": 160,
       "good_qty": 154,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L1",
+      "stage": "SF",
+      "day": 71,
+      "date": "2027-02-23",
+      "item_id": "SF_PCBA_A",
+      "size_inch": 0,
+      "start_qty": 1920,
+      "good_qty": 1900,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L2",
+      "stage": "SF",
+      "day": 71,
+      "date": "2027-02-23",
+      "item_id": "SF_PANEL_65",
+      "size_inch": 65,
+      "start_qty": 240,
+      "good_qty": 232,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -4886,6 +4959,18 @@
       "size_inch": 55,
       "start_qty": 160,
       "good_qty": 153,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
+    },
+    {
+      "line_id": "SF_L2",
+      "stage": "SF",
+      "day": 74,
+      "date": "2027-02-26",
+      "item_id": "SF_PANEL_65",
+      "size_inch": 65,
+      "start_qty": 250,
+      "good_qty": 242,
       "is_changeover": false,
       "changeover_cost_usd": 0.0
     },
@@ -5028,23 +5113,35 @@
       "date": "2027-03-02",
       "item_id": "TV65_VIP",
       "size_inch": 65,
-      "start_qty": 180,
-      "good_qty": 172,
+      "start_qty": 170,
+      "good_qty": 162,
       "is_changeover": true,
       "changeover_cost_usd": 39.3
+    },
+    {
+      "line_id": "FG_L3",
+      "stage": "FG",
+      "day": 78,
+      "date": "2027-03-02",
+      "item_id": "TV65_VIP",
+      "size_inch": 65,
+      "start_qty": 10,
+      "good_qty": 10,
+      "is_changeover": false,
+      "changeover_cost_usd": 0.0
     }
   ],
   "cost_summary": {
     "currency": "USD",
-    "total_cost": 126135.02,
+    "total_cost": 127850.63,
     "changeover_cost_total": 5428.32,
     "late_penalty_cost_total": 31934.5,
-    "holding_cost_total": 88772.2,
-    "total_changeovers": 249,
+    "holding_cost_total": 90487.81,
+    "total_changeovers": 235,
     "changeover_events_priced": 235,
     "overall_otd_pct": 69.41,
-    "cost_saved_vs_sap_static": -4606.25,
-    "cost_saved_pct_vs_sap_static": -3.79
+    "cost_saved_vs_sap_static": -6321.86,
+    "cost_saved_pct_vs_sap_static": -5.2
   },
   "order_status": [
     {
@@ -5062,6 +5159,7 @@
       "effective_assembly_due_date": "2027-01-17",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 41,
@@ -5071,7 +5169,7 @@
       "horizon_filled_qty": 3900,
       "fill_rate_pct": 59.6,
       "contract_penalty": 2362.5,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 1,575 units, penalty $2,362.50)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 1,575 units, penalty $2,362.50)"
     },
     {
       "order_id": "ORD002",
@@ -5088,6 +5186,7 @@
       "effective_assembly_due_date": "2027-01-26",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 47,
@@ -5097,7 +5196,7 @@
       "horizon_filled_qty": 3900,
       "fill_rate_pct": 7.2,
       "contract_penalty": 5427.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 3,618 units, penalty $5,427.00)"
+      "negotiation_recommendation": "Negotiate +3d deadline extension (projected cost saving $7,119.61)"
     },
     {
       "order_id": "ORD003",
@@ -5114,6 +5213,7 @@
       "effective_assembly_due_date": "2027-02-18",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 75,
@@ -5123,7 +5223,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD004",
@@ -5140,6 +5240,7 @@
       "effective_assembly_due_date": "2027-02-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 62,
@@ -5149,7 +5250,7 @@
       "horizon_filled_qty": 1300,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD005",
@@ -5166,6 +5267,7 @@
       "effective_assembly_due_date": "2027-02-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -5175,7 +5277,7 @@
       "horizon_filled_qty": 1300,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD006",
@@ -5192,6 +5294,7 @@
       "effective_assembly_due_date": "2027-01-27",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -5201,7 +5304,7 @@
       "horizon_filled_qty": 2590,
       "fill_rate_pct": 44.8,
       "contract_penalty": 2872.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 1,436 units, penalty $2,872.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 1,436 units, penalty $2,872.00)"
     },
     {
       "order_id": "ORD007",
@@ -5218,6 +5321,7 @@
       "effective_assembly_due_date": "2027-01-11",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 40,
@@ -5227,7 +5331,7 @@
       "horizon_filled_qty": 5200,
       "fill_rate_pct": 100.0,
       "contract_penalty": 3.0,
-      "negotiation_recommendation": "Negotiate +3d deadline extension (shortfall 2 units, penalty $3.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 2 units, penalty $3.00)"
     },
     {
       "order_id": "ORD008",
@@ -5244,6 +5348,7 @@
       "effective_assembly_due_date": "2027-02-01",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 50,
@@ -5253,7 +5358,7 @@
       "horizon_filled_qty": 260,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD009",
@@ -5270,6 +5375,7 @@
       "effective_assembly_due_date": "2027-02-09",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 57,
@@ -5279,7 +5385,7 @@
       "horizon_filled_qty": 1300,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD010",
@@ -5296,6 +5402,7 @@
       "effective_assembly_due_date": "2027-02-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 66,
@@ -5305,7 +5412,7 @@
       "horizon_filled_qty": 3900,
       "fill_rate_pct": 9.4,
       "contract_penalty": 5301.0,
-      "negotiation_recommendation": "Negotiate +1d deadline extension (shortfall 3,534 units, penalty $5,301.00)"
+      "negotiation_recommendation": "Negotiate +3d deadline extension (projected cost saving $2,255.20)"
     },
     {
       "order_id": "ORD011",
@@ -5322,6 +5429,7 @@
       "effective_assembly_due_date": "2027-01-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 43,
@@ -5331,7 +5439,7 @@
       "horizon_filled_qty": 130,
       "fill_rate_pct": 94.6,
       "contract_penalty": 35.0,
-      "negotiation_recommendation": "Negotiate +3d deadline extension (shortfall 7 units, penalty $35.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 7 units, penalty $35.00)"
     },
     {
       "order_id": "ORD012",
@@ -5348,6 +5456,7 @@
       "effective_assembly_due_date": "2027-02-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 56,
@@ -5357,7 +5466,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 0.0,
       "contract_penalty": 1950.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 390 units, penalty $1,950.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 390 units, penalty $1,950.00)"
     },
     {
       "order_id": "ORD013",
@@ -5374,6 +5483,7 @@
       "effective_assembly_due_date": "2027-01-04",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 16,
@@ -5383,7 +5493,7 @@
       "horizon_filled_qty": 130,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD014",
@@ -5400,6 +5510,7 @@
       "effective_assembly_due_date": "2027-01-07",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 16,
@@ -5409,7 +5520,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD015",
@@ -5426,6 +5537,7 @@
       "effective_assembly_due_date": "2027-01-18",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 40,
@@ -5435,7 +5547,7 @@
       "horizon_filled_qty": 2600,
       "fill_rate_pct": 0.3,
       "contract_penalty": 5184.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 2,592 units, penalty $5,184.00)"
+      "negotiation_recommendation": "Negotiate +3d deadline extension (projected cost saving $4,737.91)"
     },
     {
       "order_id": "ORD016",
@@ -5452,6 +5564,7 @@
       "effective_assembly_due_date": "2027-01-31",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 50,
@@ -5461,7 +5574,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 49.5,
       "contract_penalty": 788.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 197 units, penalty $788.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 197 units, penalty $788.00)"
     },
     {
       "order_id": "ORD017",
@@ -5478,6 +5591,7 @@
       "effective_assembly_due_date": "2027-02-06",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 55,
@@ -5487,7 +5601,7 @@
       "horizon_filled_qty": 3900,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD018",
@@ -5504,6 +5618,7 @@
       "effective_assembly_due_date": "2027-02-26",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -5513,7 +5628,7 @@
       "horizon_filled_qty": 177,
       "fill_rate_pct": 0.0,
       "contract_penalty": 975.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 195 units, penalty $975.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 195 units, penalty $975.00)"
     },
     {
       "order_id": "ORD019",
@@ -5530,6 +5645,7 @@
       "effective_assembly_due_date": "2027-02-22",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 69,
@@ -5539,7 +5655,7 @@
       "horizon_filled_qty": 1950,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD020",
@@ -5556,6 +5672,7 @@
       "effective_assembly_due_date": "2026-12-25",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 9,
@@ -5565,7 +5682,7 @@
       "horizon_filled_qty": 1950,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD021",
@@ -5582,6 +5699,7 @@
       "effective_assembly_due_date": "2027-01-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 25,
@@ -5591,7 +5709,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD022",
@@ -5608,6 +5726,7 @@
       "effective_assembly_due_date": "2027-01-31",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 55,
@@ -5617,7 +5736,7 @@
       "horizon_filled_qty": 130,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD023",
@@ -5634,6 +5753,7 @@
       "effective_assembly_due_date": "2027-01-01",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 31,
@@ -5643,7 +5763,7 @@
       "horizon_filled_qty": 1950,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD024",
@@ -5660,6 +5780,7 @@
       "effective_assembly_due_date": "2027-01-19",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 67,
@@ -5669,7 +5790,7 @@
       "horizon_filled_qty": 1300,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD025",
@@ -5686,6 +5807,7 @@
       "effective_assembly_due_date": "2027-01-10",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 30,
@@ -5695,7 +5817,7 @@
       "horizon_filled_qty": 2600,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD026",
@@ -5712,6 +5834,7 @@
       "effective_assembly_due_date": "2027-02-08",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 59,
@@ -5721,7 +5844,7 @@
       "horizon_filled_qty": 130,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD027",
@@ -5738,6 +5861,7 @@
       "effective_assembly_due_date": "2027-01-07",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 9,
@@ -5747,7 +5871,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 94.4,
       "contract_penalty": 44.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 11 units, penalty $44.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 11 units, penalty $44.00)"
     },
     {
       "order_id": "ORD028",
@@ -5764,6 +5888,7 @@
       "effective_assembly_due_date": "2027-01-13",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 31,
@@ -5773,7 +5898,7 @@
       "horizon_filled_qty": 1300,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD029",
@@ -5790,6 +5915,7 @@
       "effective_assembly_due_date": "2027-02-06",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 67,
@@ -5799,7 +5925,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD030",
@@ -5816,6 +5942,7 @@
       "effective_assembly_due_date": "2027-01-11",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 29,
@@ -5825,7 +5952,7 @@
       "horizon_filled_qty": 2600,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD031",
@@ -5842,6 +5969,7 @@
       "effective_assembly_due_date": "2027-01-18",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 49,
@@ -5851,7 +5979,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 0.0,
       "contract_penalty": 780.0,
-      "negotiation_recommendation": "Negotiate +3d deadline extension (shortfall 195 units, penalty $780.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 195 units, penalty $780.00)"
     },
     {
       "order_id": "ORD032",
@@ -5868,6 +5996,7 @@
       "effective_assembly_due_date": "2027-02-22",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -5877,7 +6006,7 @@
       "horizon_filled_qty": 1938,
       "fill_rate_pct": 19.7,
       "contract_penalty": 2349.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 1,566 units, penalty $2,349.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 1,566 units, penalty $2,349.00)"
     },
     {
       "order_id": "ORD033",
@@ -5894,6 +6023,7 @@
       "effective_assembly_due_date": "2027-02-22",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -5903,7 +6033,7 @@
       "horizon_filled_qty": 3888,
       "fill_rate_pct": 60.9,
       "contract_penalty": 2289.0,
-      "negotiation_recommendation": "Negotiate +2d deadline extension (shortfall 1,526 units, penalty $2,289.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 1,526 units, penalty $2,289.00)"
     },
     {
       "order_id": "ORD034",
@@ -5920,6 +6050,7 @@
       "effective_assembly_due_date": "2027-01-12",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 25,
@@ -5929,7 +6060,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD035",
@@ -5946,6 +6077,7 @@
       "effective_assembly_due_date": "2027-01-04",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 15,
@@ -5955,7 +6087,7 @@
       "horizon_filled_qty": 1950,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD036",
@@ -5972,6 +6104,7 @@
       "effective_assembly_due_date": "2027-01-15",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 77,
@@ -5981,7 +6114,7 @@
       "horizon_filled_qty": 195,
       "fill_rate_pct": 98.5,
       "contract_penalty": 15.0,
-      "negotiation_recommendation": "Negotiate +3d deadline extension (shortfall 3 units, penalty $15.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 3 units, penalty $15.00)"
     },
     {
       "order_id": "ORD037",
@@ -5998,6 +6131,7 @@
       "effective_assembly_due_date": "2027-01-14",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 17,
@@ -6007,7 +6141,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD038",
@@ -6024,6 +6158,7 @@
       "effective_assembly_due_date": "2027-02-14",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": null,
@@ -6033,7 +6168,7 @@
       "horizon_filled_qty": 260,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     },
     {
       "order_id": "ORD039",
@@ -6050,6 +6185,7 @@
       "effective_assembly_due_date": "2027-01-23",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 43,
@@ -6059,7 +6195,7 @@
       "horizon_filled_qty": 390,
       "fill_rate_pct": 0.0,
       "contract_penalty": 1560.0,
-      "negotiation_recommendation": "Negotiate +3d deadline extension (shortfall 390 units, penalty $1,560.00)"
+      "negotiation_recommendation": "Negotiation candidate (shortfall 390 units, penalty $1,560.00)"
     },
     {
       "order_id": "ORD040",
@@ -6076,6 +6212,7 @@
       "effective_assembly_due_date": "2027-01-02",
       "extension_days": 0,
       "weight_multiplier": 1.0,
+      "strict_deadline_lock": false,
       "is_deadline_negotiable": true,
       "max_extension_days": 3,
       "projected_completion_day": 12,
@@ -6085,7 +6222,7 @@
       "horizon_filled_qty": 260,
       "fill_rate_pct": 100.0,
       "contract_penalty": 0.0,
-      "negotiation_recommendation": "On track — no negotiation required"
+      "negotiation_recommendation": "On track \u2014 no negotiation required"
     }
   ],
   "negotiation_candidates": [
@@ -6099,25 +6236,18 @@
       "contract_penalty": 5427.0,
       "current_due_day": 50,
       "effective_assembly_due_day": 43,
-      "suggested_extension_days": 2,
+      "suggested_extension_days": 3,
       "max_extension_days": 3,
-      "projected_cost_saving_est": 3618.0,
-      "rationale": "Order ORD002 (CUST_L1, TV43_ECO) has 3,618 late units; a +2-day extension can avoid up to $3,618.00 in SLA penalty and reduce emergency model switching."
-    },
-    {
-      "order_id": "ORD010",
-      "customer_id": "CUST_L1",
-      "customer_tier": "VIP",
-      "fg_id": "TV55_ECO",
-      "qty": 3900,
-      "shortfall_qty": 3534,
-      "contract_penalty": 5301.0,
-      "current_due_day": 65,
-      "effective_assembly_due_day": 58,
-      "suggested_extension_days": 1,
-      "max_extension_days": 3,
-      "projected_cost_saving_est": 1767.0,
-      "rationale": "Order ORD010 (CUST_L1, TV55_ECO) has 3,534 late units; a +1-day extension can avoid up to $1,767.00 in SLA penalty and reduce emergency model switching."
+      "projected_cost_saving": 7119.61,
+      "projected_cost_saving_est": 7119.61,
+      "projected_changeover_saving": -12.84,
+      "projected_penalty_saving": 3633.0,
+      "changeovers_avoided": -1,
+      "baseline_total_cost": 127850.63,
+      "counterfactual_total_cost": 120731.02,
+      "counterfactual_otd_pct": 73.54,
+      "evaluation_method": "cpsat_counterfactual",
+      "rationale": "Extending ORD002 (CUST_L1, TV43_ECO) by +3 day(s) saves $7,119.61 in total disruption cost (Changeover saving: $-12.84 [-1 switch(es)], SLA penalty saving: $3,633.00; OTD -> 73.5%)."
     },
     {
       "order_id": "ORD015",
@@ -6129,65 +6259,66 @@
       "contract_penalty": 5184.0,
       "current_due_day": 47,
       "effective_assembly_due_day": 35,
-      "suggested_extension_days": 2,
+      "suggested_extension_days": 3,
       "max_extension_days": 3,
-      "projected_cost_saving_est": 3456.0,
-      "rationale": "Order ORD015 (CUST_L3, TV55_VIP) has 2,592 late units; a +2-day extension can avoid up to $3,456.00 in SLA penalty and reduce emergency model switching."
+      "projected_cost_saving": 4737.91,
+      "projected_cost_saving_est": 4737.91,
+      "projected_changeover_saving": -12.84,
+      "projected_penalty_saving": 2578.0,
+      "changeovers_avoided": -1,
+      "baseline_total_cost": 127850.63,
+      "counterfactual_total_cost": 123112.72,
+      "counterfactual_otd_pct": 71.7,
+      "evaluation_method": "cpsat_counterfactual",
+      "rationale": "Extending ORD015 (CUST_L3, TV55_VIP) by +3 day(s) saves $4,737.91 in total disruption cost (Changeover saving: $-12.84 [-1 switch(es)], SLA penalty saving: $2,578.00; OTD -> 71.7%)."
     },
     {
-      "order_id": "ORD006",
-      "customer_id": "CUST_L3",
-      "customer_tier": "ECO",
-      "fg_id": "TV43_ECO",
-      "qty": 2600,
-      "shortfall_qty": 1436,
-      "contract_penalty": 2872.0,
-      "current_due_day": 56,
-      "effective_assembly_due_day": 44,
-      "suggested_extension_days": 2,
-      "max_extension_days": 3,
-      "projected_cost_saving_est": 1914.67,
-      "rationale": "Order ORD006 (CUST_L3, TV43_ECO) has 1,436 late units; a +2-day extension can avoid up to $1,914.67 in SLA penalty and reduce emergency model switching."
-    },
-    {
-      "order_id": "ORD001",
+      "order_id": "ORD010",
       "customer_id": "CUST_L1",
-      "customer_tier": "ECO",
-      "fg_id": "TV55_STD",
+      "customer_tier": "VIP",
+      "fg_id": "TV55_ECO",
       "qty": 3900,
-      "shortfall_qty": 1575,
-      "contract_penalty": 2362.5,
-      "current_due_day": 41,
-      "effective_assembly_due_day": 34,
-      "suggested_extension_days": 2,
+      "shortfall_qty": 3534,
+      "contract_penalty": 5301.0,
+      "current_due_day": 65,
+      "effective_assembly_due_day": 58,
+      "suggested_extension_days": 3,
       "max_extension_days": 3,
-      "projected_cost_saving_est": 1575.0,
-      "rationale": "Order ORD001 (CUST_L1, TV55_STD) has 1,575 late units; a +2-day extension can avoid up to $1,575.00 in SLA penalty and reduce emergency model switching."
+      "projected_cost_saving": 2255.2,
+      "projected_cost_saving_est": 2255.2,
+      "projected_changeover_saving": -12.84,
+      "projected_penalty_saving": 1891.5,
+      "changeovers_avoided": -1,
+      "baseline_total_cost": 127850.63,
+      "counterfactual_total_cost": 125595.43,
+      "counterfactual_otd_pct": 70.14,
+      "evaluation_method": "cpsat_counterfactual",
+      "rationale": "Extending ORD010 (CUST_L1, TV55_ECO) by +3 day(s) saves $2,255.20 in total disruption cost (Changeover saving: $-12.84 [-1 switch(es)], SLA penalty saving: $1,891.50; OTD -> 70.1%)."
     }
   ],
   "tradeoff_options": {
     "Option A": {
-      "scenario_name": "Option A (VIP-First & Risk-Averse)",
+      "scenario_name": "Option A (Strict Contract & VIP Protection)",
       "short_code": "Option A",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 3.379,
+      "runtime_sec": 4.22,
       "lot_size": 10,
       "capacity_mode": "seconds",
       "cost_summary": {
         "currency": "USD",
-        "total_cost": 126135.02,
+        "total_cost": 127569.3,
         "changeover_cost_total": 5428.32,
         "late_penalty_cost_total": 31934.5,
-        "holding_cost_total": 88772.2,
-        "total_changeovers": 249,
+        "holding_cost_total": 90206.48,
+        "total_changeovers": 235,
         "changeover_events_priced": 235,
         "overall_otd_pct": 69.41,
-        "cost_saved_vs_sap_static": -4606.25,
-        "cost_saved_pct_vs_sap_static": -3.79
+        "cost_saved_vs_sap_static": -6040.53,
+        "cost_saved_pct_vs_sap_static": -4.97
       },
       "kpis": {
-        "Scenario": "Option A (VIP-First & Risk-Averse)",
+        "Scenario": "Option A (Strict Contract & VIP Protection)",
         "Short_Code": "Option A",
         "Arrival_Policy": "PLANNED",
         "OTD_Pct": 69.41,
@@ -6195,36 +6326,39 @@
         "STD_OTD_Pct": 84.24,
         "ECO_OTD_Pct": 69.89,
         "SLA_Penalty_Cost_USD": 31934.5,
-        "Shared_BOM_Util_Pct": 91.39,
-        "Holding_Cost_USD": 88772.2,
-        "Total_Changeovers": 249,
+        "Changeover_Cost_USD": 5428.32,
+        "Shared_BOM_Util_Pct": 91.92,
+        "Holding_Cost_USD": 90206.48,
+        "Total_Disruption_Cost_USD": 127569.3,
+        "Cost_Saved_vs_SAP_USD": -6040.53,
+        "Total_Changeovers": 235,
         "Changeover_Cap_Lost_Units": 3651,
-        "Schedule_Stability_Pct": 47.54,
-        "Solver_Runtime_Sec": 3.379
+        "Schedule_Stability_Pct": 47.04,
+        "Solver_Runtime_Sec": 4.22
       }
     },
     "Option B": {
-      "scenario_name": "Option B (Balanced & ODM-Fair)",
+      "scenario_name": "Option B (Minimum Total Cost \u2014 Recommended)",
       "short_code": "Option B",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 3.381,
+      "runtime_sec": 4.204,
       "lot_size": 10,
       "capacity_mode": "seconds",
       "cost_summary": {
         "currency": "USD",
-        "total_cost": 126135.02,
+        "total_cost": 127850.63,
         "changeover_cost_total": 5428.32,
         "late_penalty_cost_total": 31934.5,
-        "holding_cost_total": 88772.2,
-        "total_changeovers": 249,
+        "holding_cost_total": 90487.81,
+        "total_changeovers": 235,
         "changeover_events_priced": 235,
         "overall_otd_pct": 69.41,
-        "cost_saved_vs_sap_static": -4606.25,
-        "cost_saved_pct_vs_sap_static": -3.79
+        "cost_saved_vs_sap_static": -6321.86,
+        "cost_saved_pct_vs_sap_static": -5.2
       },
       "kpis": {
-        "Scenario": "Option B (Balanced & ODM-Fair)",
+        "Scenario": "Option B (Minimum Total Cost \u2014 Recommended)",
         "Short_Code": "Option B",
         "Arrival_Policy": "PLANNED",
         "OTD_Pct": 69.41,
@@ -6232,36 +6366,39 @@
         "STD_OTD_Pct": 84.24,
         "ECO_OTD_Pct": 69.89,
         "SLA_Penalty_Cost_USD": 31934.5,
-        "Shared_BOM_Util_Pct": 91.39,
-        "Holding_Cost_USD": 88772.2,
-        "Total_Changeovers": 249,
+        "Changeover_Cost_USD": 5428.32,
+        "Shared_BOM_Util_Pct": 91.58,
+        "Holding_Cost_USD": 90487.81,
+        "Total_Disruption_Cost_USD": 127850.63,
+        "Cost_Saved_vs_SAP_USD": -6321.86,
+        "Total_Changeovers": 235,
         "Changeover_Cap_Lost_Units": 3651,
-        "Schedule_Stability_Pct": 47.54,
-        "Solver_Runtime_Sec": 3.381
+        "Schedule_Stability_Pct": 46.61,
+        "Solver_Runtime_Sec": 4.204
       }
     },
     "Option C": {
-      "scenario_name": "Option C (Stability & Low-Changeover)",
+      "scenario_name": "Option C (Low-Changeover & Negotiation-Assisted)",
       "short_code": "Option C",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 3.549,
+      "runtime_sec": 4.195,
       "lot_size": 10,
       "capacity_mode": "seconds",
       "cost_summary": {
         "currency": "USD",
-        "total_cost": 126135.02,
+        "total_cost": 127207.36,
         "changeover_cost_total": 5428.32,
         "late_penalty_cost_total": 31934.5,
-        "holding_cost_total": 88772.2,
-        "total_changeovers": 249,
+        "holding_cost_total": 89844.54,
+        "total_changeovers": 235,
         "changeover_events_priced": 235,
         "overall_otd_pct": 69.41,
-        "cost_saved_vs_sap_static": -4606.25,
-        "cost_saved_pct_vs_sap_static": -3.79
+        "cost_saved_vs_sap_static": -5678.59,
+        "cost_saved_pct_vs_sap_static": -4.67
       },
       "kpis": {
-        "Scenario": "Option C (Stability & Low-Changeover)",
+        "Scenario": "Option C (Low-Changeover & Negotiation-Assisted)",
         "Short_Code": "Option C",
         "Arrival_Policy": "PLANNED",
         "OTD_Pct": 69.41,
@@ -6269,12 +6406,15 @@
         "STD_OTD_Pct": 84.24,
         "ECO_OTD_Pct": 69.89,
         "SLA_Penalty_Cost_USD": 31934.5,
-        "Shared_BOM_Util_Pct": 91.39,
-        "Holding_Cost_USD": 88772.2,
-        "Total_Changeovers": 249,
+        "Changeover_Cost_USD": 5428.32,
+        "Shared_BOM_Util_Pct": 91.52,
+        "Holding_Cost_USD": 89844.54,
+        "Total_Disruption_Cost_USD": 127207.36,
+        "Cost_Saved_vs_SAP_USD": -5678.59,
+        "Total_Changeovers": 235,
         "Changeover_Cap_Lost_Units": 3651,
-        "Schedule_Stability_Pct": 47.54,
-        "Solver_Runtime_Sec": 3.549
+        "Schedule_Stability_Pct": 46.95,
+        "Solver_Runtime_Sec": 4.195
       }
     }
   },
@@ -6291,9 +6431,9 @@
       "changeover_cost_usd": 5126.97,
       "late_penalty_cost_usd": 28773.0,
       "holding_cost_usd": 87628.8,
-      "total_changeovers": 240,
+      "total_changeovers": 219,
       "schedule_stability_pct": 100.0,
-      "solver_runtime_sec": 0.626
+      "solver_runtime_sec": 0.533
     },
     {
       "method": "Baseline 1: FCFS Dispatching",
@@ -6307,64 +6447,64 @@
       "changeover_cost_usd": 5401.32,
       "late_penalty_cost_usd": 35110.5,
       "holding_cost_usd": 103212.49,
-      "total_changeovers": 249,
+      "total_changeovers": 233,
       "schedule_stability_pct": 100.0,
-      "solver_runtime_sec": 0.736
+      "solver_runtime_sec": 0.605
     },
     {
-      "method": "Option A (VIP-First & Risk-Averse)",
+      "method": "Option A (Strict Contract & VIP Protection)",
       "short_code": "Option A",
       "status": "FEASIBLE",
       "overall_otd_pct": 69.41,
       "vip_otd_pct": 62.45,
       "std_otd_pct": 84.24,
       "eco_otd_pct": 69.89,
-      "total_cost_usd": 126135.02,
+      "total_cost_usd": 127569.3,
       "changeover_cost_usd": 5428.32,
       "late_penalty_cost_usd": 31934.5,
-      "holding_cost_usd": 88772.2,
-      "total_changeovers": 249,
-      "schedule_stability_pct": 47.54,
-      "solver_runtime_sec": 3.379
+      "holding_cost_usd": 90206.48,
+      "total_changeovers": 235,
+      "schedule_stability_pct": 47.04,
+      "solver_runtime_sec": 4.22
     },
     {
-      "method": "Option B (Balanced & ODM-Fair)",
+      "method": "Option B (Minimum Total Cost \u2014 Recommended)",
       "short_code": "Option B",
       "status": "FEASIBLE",
       "overall_otd_pct": 69.41,
       "vip_otd_pct": 62.45,
       "std_otd_pct": 84.24,
       "eco_otd_pct": 69.89,
-      "total_cost_usd": 126135.02,
+      "total_cost_usd": 127850.63,
       "changeover_cost_usd": 5428.32,
       "late_penalty_cost_usd": 31934.5,
-      "holding_cost_usd": 88772.2,
-      "total_changeovers": 249,
-      "schedule_stability_pct": 47.54,
-      "solver_runtime_sec": 3.381
+      "holding_cost_usd": 90487.81,
+      "total_changeovers": 235,
+      "schedule_stability_pct": 46.61,
+      "solver_runtime_sec": 4.204
     },
     {
-      "method": "Option C (Stability & Low-Changeover)",
+      "method": "Option C (Low-Changeover & Negotiation-Assisted)",
       "short_code": "Option C",
       "status": "FEASIBLE",
       "overall_otd_pct": 69.41,
       "vip_otd_pct": 62.45,
       "std_otd_pct": 84.24,
       "eco_otd_pct": 69.89,
-      "total_cost_usd": 126135.02,
+      "total_cost_usd": 127207.36,
       "changeover_cost_usd": 5428.32,
       "late_penalty_cost_usd": 31934.5,
-      "holding_cost_usd": 88772.2,
-      "total_changeovers": 249,
-      "schedule_stability_pct": 47.54,
-      "solver_runtime_sec": 3.549
+      "holding_cost_usd": 89844.54,
+      "total_changeovers": 235,
+      "schedule_stability_pct": 46.95,
+      "solver_runtime_sec": 4.195
     }
   ],
-  "explanation_text": "### Executive AI-APS Rescheduling Recommendation\n**Active ERP Trigger:** 10 active material delay alert(s) observed at Day 5\n- **Headline Business Impact (`Option B` vs. `SAP Static`):** Recommended **Option B (Balanced & ODM-Fair)** achieves **69.4%** overall OTD (`-2.0 pp` vs. baseline) and adds **\\$3,161.50** in contractual SLA late-delivery penalties inside **3.38s** (replacing ~3.5-4.0 hours of manual Excel MRP rework).\n\n#### Pareto Scenario Breakdown\n1. **Option A — VIP-First & Risk-Averse (`PLANNED` buffer):** Delivers **62.5%** VIP OTD (overall OTD **69.4%**, SLA penalty **\\$31,934.50**). Prioritizes shared `DRV_IC` and `PANEL_MOD_55` inventory for flagship `VIP` orders under conservative P90 arrival windows, leaving `STD` at **84.2%** and `ECO` at **69.9%**.\n2. **Option B — Balanced & ODM-Fair (`PLANNED` buffer, Recommended):** Maintains **62.5%** VIP OTD while lifting `STD` to **84.2%** and `ECO` to **69.9%** via soft ODM $\\epsilon$-fairness protection (overall OTD **69.4%**, SLA penalty **\\$31,934.50**, Shared-BOM utilization **91.4%**, Stability **47.5%**).\n3. **Option C — Stability & Low-Changeover (`PLANNED` buffer):** Maximizes shop-floor continuity with a **47.5%** Schedule Stability Index and limits line setups to **249** total changeovers (`3651` capacity units lost), achieving **69.4%** overall OTD and **\\$31,934.50** SLA penalty.\n\n#### Planner Action Guidance (`MES` Release)\n- **Approve `Option B`** for standard multi-brand ODM operations where preserving contractual relationships across `VIP`, `STD`, and `ECO` accounts is critical.\n- **Switch to `Option A`** only if executive leadership mandates 100% protection of Tier-1 `VIP` retail launches despite severe maritime port congestion.\n- **Switch to `Option C`** when `MES` material kitting or SMT feeder changeovers are already locked for the current shift.",
+  "explanation_text": "### Executive AI-APS Rescheduling Recommendation\n**Active ERP Trigger:** 10 active material delay alert(s) observed at Day 5\n- **Headline Business Impact (`Option B` vs. `SAP Static`):** Recommended **Option B (Balanced & ODM-Fair)** achieves **69.4%** overall OTD (`-2.0 pp` vs. baseline) and adds **\\$3,161.50** in contractual SLA late-delivery penalties inside **4.20s** (replacing ~3.5-4.0 hours of manual Excel MRP rework).\n\n#### Pareto Scenario Breakdown\n1. **Option A \u2014 VIP-First & Risk-Averse (`PLANNED` buffer):** Delivers **62.5%** VIP OTD (overall OTD **69.4%**, SLA penalty **\\$31,934.50**). Prioritizes shared `DRV_IC` and `PANEL_MOD_55` inventory for flagship `VIP` orders under conservative P90 arrival windows, leaving `STD` at **84.2%** and `ECO` at **69.9%**.\n2. **Option B \u2014 Balanced & ODM-Fair (`PLANNED` buffer, Recommended):** Maintains **62.5%** VIP OTD while lifting `STD` to **84.2%** and `ECO` to **69.9%** via soft ODM $\\epsilon$-fairness protection (overall OTD **69.4%**, SLA penalty **\\$31,934.50**, Shared-BOM utilization **91.6%**, Stability **46.6%**).\n3. **Option C \u2014 Stability & Low-Changeover (`PLANNED` buffer):** Maximizes shop-floor continuity with a **47.0%** Schedule Stability Index and limits line setups to **235** total changeovers (`3651` capacity units lost), achieving **69.4%** overall OTD and **\\$31,934.50** SLA penalty.\n\n#### Planner Action Guidance (`MES` Release)\n- **Approve `Option B`** for standard multi-brand ODM operations where preserving contractual relationships across `VIP`, `STD`, and `ECO` accounts is critical.\n- **Switch to `Option A`** only if executive leadership mandates 100% protection of Tier-1 `VIP` retail launches despite severe maritime port congestion.\n- **Switch to `Option C`** when `MES` material kitting or SMT feeder changeovers are already locked for the current shift.",
   "explanation_bullets": [
     "Trigger: 10 active material delay alert(s) observed at Day 5.",
-    "Selected Plan (Option B): achieves 69.41% OTD with total cost $126,135.02 (Changeover $5,428.32 + SLA Penalty $31,934.50 + Holding $88,772.20).",
-    "Comparison vs. Legacy SAP Static: saves $-4,606.25 (-3.79%) in total disruption cost.",
-    "Top Negotiation Opportunity: ORD002 (CUST_L1, TV43_ECO) — request +2d extension to save up to $3,618.00."
+    "Selected Plan (Option B): achieves 69.41% OTD with total cost $127,850.63 (Changeover $5,428.32 + SLA Penalty $31,934.50 + Holding $90,487.81).",
+    "Comparison vs. Legacy SAP Static: saves $-6,321.86 (-5.20%) in total disruption cost.",
+    "Top Negotiation Opportunity: ORD002 (CUST_L1, TV43_ECO) \u2014 request +3d extension to save $7,119.61 (changeover: $-12.84, SLA penalty: $3,633.00)."
   ]
 }

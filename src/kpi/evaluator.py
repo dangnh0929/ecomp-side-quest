@@ -201,8 +201,9 @@ def evaluate_schedule(
     realized_po_df: pd.DataFrame | None = None,
     baseline_schedule_df: pd.DataFrame | None = None,
     simulate_realized: bool = False,
+    sap_total_cost_usd: float | None = None,
 ) -> EvaluationReport:
-    """Compute all 6 executive ODM ERP KPIs, order fulfillment, and inventory trajectories."""
+    """Compute executive ODM ERP KPIs, monetary disruption costs, order fulfillment, and inventory trajectories."""
     H = int(result.horizon_days)
     t0 = int(result.t0)
     eval_po_df = realized_po_df if realized_po_df is not None else result.effective_po_df
@@ -425,27 +426,47 @@ def evaluate_schedule(
         else 0.0
     )
 
-    # 4. Model Changeovers (intra-day + inter-day campaign switches) & Capacity Lost
+    # 4. Model Changeovers (intra-day + inter-day switches across active days), Capacity Lost & Monetary Cost
     intra_changeovers = 0
     inter_switches = 0
     capacity_lost_units = 0
+    total_changeover_cost = 0.0
     prod_items = [str(i) for i in info.index if typ[i] in ("SF", "FG")]
+
+    chg_cost_map: dict[str, float] = {}
+    for r_l in lines_df.itertuples(index=False):
+        lid_l = str(r_l.line_id)
+        chg_cost_map[lid_l] = float(
+            getattr(r_l, "changeover_cost", getattr(r_l, "cost_per_changeover_usd", 17000.0))
+        )
 
     for r_line in lines_df.itertuples(index=False):
         l = str(r_line.line_id)
         l_stage = str(r_line.stage)
         compat = [i for i in prod_items if typ[i] == l_stage]
+        cost_per_sw = chg_cost_map.get(l, 17000.0)
         prev_active: set[str] = set()
         for d in range(H):
             curr_active = {i for i in compat if starts_by_ild.get((i, l, d), 0) > 0}
+            if not curr_active:
+                continue
             c_intra_ld = max(0, len(curr_active) - 1)
+            c_inter_ld = len(curr_active - prev_active) if prev_active else 0
             intra_changeovers += c_intra_ld
+            inter_switches += c_inter_ld
             capacity_lost_units += chg_loss[l] * c_intra_ld
-            if d >= 1:
-                inter_switches += len(curr_active - prev_active)
+            total_changeover_cost += cost_per_sw * (c_intra_ld + c_inter_ld)
             prev_active = curr_active
 
     total_changeovers = intra_changeovers + inter_switches
+    total_changeover_cost = round(total_changeover_cost, 2)
+    total_holding_cost_rounded = round(total_holding_cost, 2)
+    total_disruption_cost = round(total_changeover_cost + total_sla_cost + total_holding_cost_rounded, 2)
+    cost_saved_vs_sap = (
+        round(float(sap_total_cost_usd) - total_disruption_cost, 2)
+        if sap_total_cost_usd is not None
+        else 0.0
+    )
 
     # 5. Schedule Stability Index (SSI%) over active window [t0, H - 1]
     if baseline_schedule_df is None or baseline_schedule_df.empty:
@@ -470,8 +491,11 @@ def evaluate_schedule(
         "STD_OTD_Pct": tier_otd["STD"],
         "ECO_OTD_Pct": tier_otd["ECO"],
         "SLA_Penalty_Cost_USD": total_sla_cost,
+        "Changeover_Cost_USD": total_changeover_cost,
         "Shared_BOM_Util_Pct": shared_bom_util_pct,
-        "Holding_Cost_USD": round(total_holding_cost, 2),
+        "Holding_Cost_USD": total_holding_cost_rounded,
+        "Total_Disruption_Cost_USD": total_disruption_cost,
+        "Cost_Saved_vs_SAP_USD": cost_saved_vs_sap,
         "Total_Changeovers": total_changeovers,
         "Changeover_Cap_Lost_Units": capacity_lost_units,
         "Schedule_Stability_Pct": ssi_pct,

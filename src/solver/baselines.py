@@ -412,6 +412,11 @@ def run_naive_deterministic_cpsat(
         w_fair=0,  # Ignores ODM inter-customer fairness protection
         w_chg=10,
         w_stab=0,  # Ignores anti-nervousness stability penalty
+        late_cost_weight=1.0,
+        chg_cost_weight=1.0,
+        hold_cost_weight=1.0,
+        fairness_penalty_usd=0.0,
+        stab_cost_usd_per_unit=0.0,
     )
     return solve_cpsat_schedule(
         bundle=bundle,

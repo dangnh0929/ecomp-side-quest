@@ -112,7 +112,7 @@ def load_odm_bundle(data_dir: str | Path = "data/odm_tv_v1") -> ODMDataBundle:
 
 @dataclass(frozen=True)
 class ScenarioWeights:
-    """Hyperparameter profile defining a scheduling scenario."""
+    """Hyperparameter & monetary cost multiplier profile defining a scheduling scenario."""
 
     name: str
     short_code: str
@@ -124,33 +124,54 @@ class ScenarioWeights:
     w_chg: int
     w_stab: int
     w_wip: int = 1
+    late_cost_weight: float = 1.0
+    chg_cost_weight: float = 1.0
+    hold_cost_weight: float = 1.0
+    fairness_penalty_usd: float = 40.0
+    unfill_penalty_mult: float = 0.35
+    stab_cost_usd_per_unit: float = 0.25
+    allow_deadline_extensions: bool = True
 
 
 SCENARIO_PRESETS: dict[str, ScenarioWeights] = {
     "Option A": ScenarioWeights(
-        name="Option A (VIP-First & Risk-Averse)",
+        name="Option A (Strict Contract & VIP Protection)",
         short_code="Option A",
         arrival_mode="p90",
         w_short=120,
-        vip_multiplier=2.2,
+        vip_multiplier=2.5,
         w_unfill=25,
         w_fair=10,
         w_chg=12,
         w_stab=4,
+        late_cost_weight=2.5,
+        chg_cost_weight=0.5,
+        hold_cost_weight=0.5,
+        fairness_penalty_usd=15.0,
+        unfill_penalty_mult=0.5,
+        stab_cost_usd_per_unit=0.10,
+        allow_deadline_extensions=False,
     ),
     "Option B": ScenarioWeights(
-        name="Option B (Balanced & ODM-Fair)",
+        name="Option B (Minimum Total Cost — Recommended)",
         short_code="Option B",
         arrival_mode="p80",
         w_short=80,
-        vip_multiplier=1.0,
+        vip_multiplier=1.15,
         w_unfill=30,
         w_fair=240,
         w_chg=18,
         w_stab=12,
+        late_cost_weight=1.0,
+        chg_cost_weight=1.0,
+        hold_cost_weight=1.0,
+        fairness_penalty_usd=40.0,
+        unfill_penalty_mult=0.35,
+        stab_cost_usd_per_unit=0.25,
+        allow_deadline_extensions=True,
     ),
     "Option C": ScenarioWeights(
-        name="Option C (Stability & Low-Changeover)",
+        name="Option C (Low-Changeover & Negotiation-Assisted)",
         short_code="Option C",
         arrival_mode="p80",
         w_short=60,
@@ -159,6 +180,13 @@ SCENARIO_PRESETS: dict[str, ScenarioWeights] = {
         w_fair=90,
         w_chg=70,
         w_stab=50,
+        late_cost_weight=0.75,
+        chg_cost_weight=2.5,
+        hold_cost_weight=1.0,
+        fairness_penalty_usd=20.0,
+        unfill_penalty_mult=0.30,
+        stab_cost_usd_per_unit=1.50,
+        allow_deadline_extensions=True,
     ),
 }
 
@@ -315,8 +343,19 @@ def compute_effective_po_arrivals(
     arrival_mode: ArrivalMode = "p80",
     t0: int = 0,
     disruption_delays: dict[str, int] | None = None,
+    use_ml_risk_buffer: bool = True,
 ) -> pd.DataFrame:
-    """Compute risk-adjusted effective PO arrival days at rescheduling epoch t0."""
+    """Compute effective PO arrival days at rescheduling epoch ``t0``.
+
+    Priority rules for upstream material arrivals:
+      1. Exogenous daily updates from Purchasing/Logistics (``reported_delay_days`` /
+         ``delay_reason``) are ingested natively as exact confirmed delays without
+         double-counting uncertain ML quantile buffers.
+      2. When no exogenous update is reported for a PO, optional ML quantile buffers
+         (``P50/P80/P90`` via ``delay_predictor.py``) apply if ``use_ml_risk_buffer=True``
+         and ``arrival_mode != "planned"``.
+      3. Interactive planner overrides (``disruption_delays``) apply additively.
+    """
     disruption_delays = disruption_delays or {}
     df = po_df.copy()
 
@@ -326,36 +365,59 @@ def compute_effective_po_arrivals(
         "p80": "ceil_delay_p80",
         "p90": "ceil_delay_p90",
     }
-    delay_col = delay_col_map[arrival_mode]
+    delay_col = delay_col_map[arrival_mode] if use_ml_risk_buffer else None
 
     eff_days: list[int] = []
     applied_shocks: list[int] = []
     quantile_offsets: list[int] = []
     reported_offsets: list[int] = []
+    delay_reasons: list[str] = []
+    delay_sources: list[str] = []
 
     has_reported_delay = "reported_delay_days" in df.columns
+    has_delay_reason = "delay_reason" in df.columns
 
     for row in df.itertuples(index=False):
         planned_day = int(row.planned_arrival_day)
         po_id = str(row.po_id)
         shock = int(disruption_delays.get(po_id, 0))
         reported = int(getattr(row, "reported_delay_days", 0)) if has_reported_delay else 0
-        q_offset = int(getattr(row, delay_col, 0)) if (delay_col and hasattr(row, delay_col)) else 0
+        raw_reason = getattr(row, "delay_reason", "None") if has_delay_reason else "None"
+        reason_str = "None" if pd.isna(raw_reason) or not str(raw_reason).strip() else str(raw_reason).strip()
+        has_exogenous_update = (reported != 0) or (reason_str.lower() != "none")
 
-        if planned_day < t0 and shock == 0 and reported == 0:
+        raw_q = int(getattr(row, delay_col, 0)) if (delay_col and hasattr(row, delay_col)) else 0
+        # Avoid double-counting ML risk buffer when Purchasing/Logistics already confirmed exact ETA
+        q_offset = 0 if has_exogenous_update else raw_q
+
+        if planned_day < t0 and shock == 0 and not has_exogenous_update:
             # Already received into ERP MM inventory prior to rescheduling day t0
             eff_day = planned_day
         else:
-            eff_day = max(t0, planned_day + reported + q_offset + shock)
+            raw_eff = planned_day + reported + q_offset + shock
+            eff_day = raw_eff if (has_exogenous_update and shock == 0 and raw_eff < t0) else max(t0, raw_eff)
+
+        if shock != 0:
+            src = "planner_override"
+        elif has_exogenous_update:
+            src = "exogenous_update"
+        elif q_offset > 0:
+            src = "ml_quantile_buffer"
+        else:
+            src = "on_schedule"
 
         eff_days.append(eff_day)
         applied_shocks.append(shock)
         quantile_offsets.append(q_offset)
         reported_offsets.append(reported)
+        delay_reasons.append(reason_str)
+        delay_sources.append(src)
 
     df["reported_delay_days"] = reported_offsets
+    df["delay_reason"] = delay_reasons
     df["quantile_delay_days"] = quantile_offsets
     df["shock_delay_days"] = applied_shocks
+    df["delay_source"] = delay_sources
     df["effective_arrival_day"] = eff_days
     return df
 
@@ -452,6 +514,7 @@ def solve_cpsat_schedule(
     warm_start_schedule_df: pd.DataFrame | None = None,
     lot_size: int | None = None,
     relative_gap_limit: float = 0.01,
+    use_ml_risk_buffer: bool = True,
 ) -> ScheduleResult:
     """Solve the Risk-Aware Two-Stage CP-SAT rescheduling problem.
 
@@ -486,6 +549,7 @@ def solve_cpsat_schedule(
         arrival_mode=weights.arrival_mode,
         t0=t0,
         disruption_delays=disruption_delays,
+        use_ml_risk_buffer=use_ml_risk_buffer,
     )
 
     info = items_df.set_index("item_id")
@@ -591,17 +655,23 @@ def solve_cpsat_schedule(
                 model.Add(cum_s_lot[i, d] == cum_s_lot[i, d - 1] + d_starts)
                 model.Add(cum_g_u[i, d] == cum_g_u[i, d - 1] + g_u[i, d])
 
-    # (C3) Daily line capacity (seconds-based line_calendar or unit-based) & model changeovers
+    # (C3) Daily line capacity (seconds-based line_calendar or unit-based) & pure-linear setup-state changeovers
     c_intra: dict[tuple[str, int], cp_model.IntVar] = {}
     c_inter: dict[tuple[str, str, int], cp_model.IntVar] = {}
+    line_active: dict[tuple[str, int], cp_model.IntVar] = {}
+    has_run: dict[tuple[str, int], cp_model.IntVar] = {}
+    setup_state: dict[tuple[str, str, int], cp_model.IntVar] = {}
+    workdays_by_line: dict[str, list[int]] = {}
 
     for l in all_lines:
         stage_items = [i for i in prod_items if line_stage[l] == typ[i]]
+        workdays_l: list[int] = []
         for d in days:
             active_items_d = [i for i in stage_items if (i, l, d) in x_lot]
             if not active_items_d:
                 continue
 
+            workdays_l.append(d)
             c_intra[l, d] = model.NewIntVar(
                 0, max(0, len(active_items_d) - 1), f"c_intra_{l}_{d}"
             )
@@ -621,11 +691,46 @@ def solve_cpsat_schedule(
                     <= cap[l]
                 )
 
-            if d >= 1:
-                for i in active_items_d:
-                    prev_y = y.get((i, l, d - 1), 0)
-                    c_inter[i, l, d] = model.NewBoolVar(f"c_inter_{i}_{l}_{d}")
-                    model.Add(c_inter[i, l, d] >= y[i, l, d] - prev_y)
+            l_act = model.NewBoolVar(f"l_act_{l}_{d}")
+            for i in active_items_d:
+                model.Add(l_act >= y[i, l, d])
+            model.Add(l_act <= sum(y[i, l, d] for i in active_items_d))
+            line_active[l, d] = l_act
+
+            if len(workdays_l) == 1:
+                has_run[l, d] = l_act
+                for i in stage_items:
+                    if (i, l, d) in y:
+                        setup_state[i, l, d] = y[i, l, d]
+                    else:
+                        z_var = model.NewBoolVar(f"st0_{i}_{l}_{d}")
+                        model.Add(z_var == 0)
+                        setup_state[i, l, d] = z_var
+            else:
+                prev_d = workdays_l[-2]
+                hr_var = model.NewBoolVar(f"hrun_{l}_{d}")
+                model.Add(hr_var >= has_run[l, prev_d])
+                model.Add(hr_var >= l_act)
+                has_run[l, d] = hr_var
+
+                for i in stage_items:
+                    prev_st = setup_state[i, l, prev_d]
+                    curr_y = y.get((i, l, d))
+                    st_var = model.NewBoolVar(f"st_{i}_{l}_{d}")
+                    # Pure linear upper bounds (sufficient & exact under c_inter minimization):
+                    # active day (l_act=1) => st_var <= curr_y; idle day (l_act=0) => st_var <= prev_st
+                    if curr_y is not None:
+                        model.Add(st_var <= curr_y + (1 - l_act))
+                    else:
+                        model.Add(st_var <= 1 - l_act)
+                    model.Add(st_var <= prev_st + l_act)
+                    setup_state[i, l, d] = st_var
+
+                    if curr_y is not None:
+                        c_inter[i, l, d] = model.NewBoolVar(f"c_inter_{i}_{l}_{d}")
+                        model.Add(c_inter[i, l, d] >= curr_y - prev_st - (1 - has_run[l, prev_d]))
+
+        workdays_by_line[l] = workdays_l
 
     # Precompute exogenous supply Sup[k, d] in O(H) per item (in exact units)
     exo_supply: dict[str, list[int]] = {}
@@ -729,32 +834,116 @@ def solve_cpsat_schedule(
                 model.Add(dev >= b_lots - x_var)
                 delta_terms.append(L * dev)
 
-    # Multi-objective weighted sum
-    shortage_expr_terms = []
-    unfill_expr_terms = []
+    # Explicit Monetary Cost Objective (scaled to integer cents: 100 = $1.00 USD)
+    # Minimizes: Changeover Switching Cost + Contractual SLA Late-Penalty Cost + WIP Holding Cost
+    #            + Soft ODM Fairness Slack Penalty + Schedule Stability Penalty
+    COST_SCALE = 100
+    hold_cost_map = info["unit_holding_cost"].fillna(0.0).astype(float).to_dict()
+    chg_cost_usd_map: dict[str, float] = {}
+    for r_l in lines_df.itertuples(index=False):
+        lid_l = str(r_l.line_id)
+        chg_cost_usd_map[lid_l] = float(
+            getattr(r_l, "changeover_cost", getattr(r_l, "cost_per_changeover_usd", 17000.0))
+        )
+
+    shortage_expr_terms: list[cp_model.LinearExpr] = []
+    unfill_expr_terms: list[cp_model.LinearExpr] = []
+    fg_ship_hold_credit_terms: list[cp_model.LinearExpr] = []
+
     for r in orders_df.itertuples(index=False):
         oid = str(r.order_id)
         qty_o = int(r.qty)
         base_w = int(r.priority_weight)
+        pen_usd = float(getattr(r, "late_penalty_per_unit", 2.0))
+        w_mult = float(getattr(r, "weight_multiplier", 1.0))
+        is_locked = bool(getattr(r, "strict_deadline_lock", False))
         tier_mult = weights.vip_multiplier if str(r.customer_tier) == "VIP" else 1.0
-        eff_w = int(round(weights.w_short * base_w * tier_mult))
-        shortage_expr_terms.append(eff_w * (qty_o - ot[oid]))
-        unfill_expr_terms.append(weights.w_unfill * base_w * (qty_o - fill[oid]))
+        lock_mult = 2.0 if is_locked else 1.0
 
-    fairness_expr = weights.w_fair * sum(s_tier.values())
-    changeover_expr = weights.w_chg * (
-        sum(chg_loss[l] * c_intra[l, d] for (l, d) in c_intra)
-        + 10 * sum(c_inter.values())
-    )
-    stability_expr = weights.w_stab * sum(delta_terms) if delta_terms else 0
-    wip_tiebreak_expr = weights.w_wip * sum(g_u.values())
-    frozen_guard_expr = 50000 * sum(frozen_shortfall_terms) if frozen_shortfall_terms else 0
+        eff_late_cents = max(
+            1,
+            int(round(COST_SCALE * weights.late_cost_weight * pen_usd * w_mult * tier_mult * lock_mult)),
+        ) + base_w
+        eff_unfill_cents = max(
+            1,
+            int(round(COST_SCALE * weights.unfill_penalty_mult * pen_usd * w_mult * lock_mult)),
+        )
+        shortage_expr_terms.append(eff_late_cents * (qty_o - ot[oid]))
+        unfill_expr_terms.append(eff_unfill_cents * (qty_o - fill[oid]))
+
+        if weights.hold_cost_weight > 0:
+            fg_o = str(r.fg_id)
+            raw_due_o = int(getattr(r, "etd_day", r.due_day))
+            hold_days_saved = max(0, H - min(raw_due_o, H))
+            fg_h_cents = int(round(COST_SCALE * weights.hold_cost_weight * hold_cost_map.get(fg_o, 0.0) * hold_days_saved))
+            if fg_h_cents > 0:
+                fg_ship_hold_credit_terms.append(-fg_h_cents * ot[oid])
+
+    # Monetary changeover cost: exact lines.changeover_cost per intra-day and inter-day model switch
+    chg_cost_cents_by_line = {
+        l: (
+            max(1, int(round(COST_SCALE * weights.chg_cost_weight * chg_cost_usd_map[l])))
+            if (weights.chg_cost_weight > 0 and chg_cost_usd_map[l] > 0)
+            else 0
+        )
+        for l in all_lines
+    }
+    changeover_terms: list[cp_model.LinearExpr] = []
+    for (l, d), ci_var in c_intra.items():
+        if chg_cost_cents_by_line[l] > 0:
+            changeover_terms.append(chg_cost_cents_by_line[l] * ci_var)
+    for (i, l, d), cinter_var in c_inter.items():
+        if chg_cost_cents_by_line[l] > 0:
+            changeover_terms.append(chg_cost_cents_by_line[l] * cinter_var)
+    changeover_expr = sum(changeover_terms) if changeover_terms else 0
+
+    # Exact linear WIP & inventory holding cost via algebraic telescoping:
+    # sum_{d=0}^{H-1} cum_g_u[i, d] == sum_{d=0}^{H-1} (H - d) * g_u[i, d]
+    # Keeps cumulative prefix variables completely out of the objective for fast LP presolve!
+    holding_terms: list[cp_model.LinearExpr] = list(fg_ship_hold_credit_terms)
+    if weights.hold_cost_weight > 0:
+        for i in prod_items:
+            h_i = hold_cost_map.get(i, 0.0)
+            if h_i > 0:
+                for d in days:
+                    coeff = int(round(COST_SCALE * weights.hold_cost_weight * h_i * (H - d)))
+                    if coeff > 0:
+                        holding_terms.append(coeff * g_u[i, d])
+        # Pre-aggregate child holding credits per parent item
+        child_hold_per_parent: dict[str, float] = {}
+        for r_b in bom_df.itertuples(index=False):
+            p_id = str(r_b.parent_id)
+            c_id = str(r_b.child_id)
+            q_per = int(r_b.qty_per)
+            h_c = hold_cost_map.get(c_id, 0.0)
+            if h_c > 0:
+                child_hold_per_parent[p_id] = child_hold_per_parent.get(p_id, 0.0) + h_c * q_per
+        for (i, l, d), x_var in x_lot.items():
+            h_child_sum = child_hold_per_parent.get(i, 0.0)
+            if h_child_sum > 0:
+                cred_cents = int(round(COST_SCALE * weights.hold_cost_weight * h_child_sum * L * (H - d)))
+                if cred_cents > 0:
+                    holding_terms.append(-cred_cents * x_var)
+    holding_expr = sum(holding_terms) if holding_terms else 0
+
+    eff_fair_usd = 0.0 if weights.w_fair == 0 else float(weights.fairness_penalty_usd)
+    fair_cents = int(round(COST_SCALE * eff_fair_usd))
+    fairness_expr = fair_cents * sum(s_tier.values()) if (fair_cents > 0 and s_tier) else 0
+
+    eff_stab_usd = 0.0 if weights.w_stab == 0 else float(weights.stab_cost_usd_per_unit)
+    stab_cents = int(round(COST_SCALE * eff_stab_usd))
+    stability_expr = stab_cents * sum(delta_terms) if (stab_cents > 0 and delta_terms) else 0
+
+    # Tiny tiebreaker ($0.01 per lot started) prevents superfluous production when holding cost is 0
+    wip_tiebreak_expr = sum(x_lot.values()) if x_lot else 0
+    frozen_guard_expr = 10_000_000 * sum(frozen_shortfall_terms) if frozen_shortfall_terms else 0
 
     model.Minimize(
         sum(shortage_expr_terms)
         + sum(unfill_expr_terms)
         + fairness_expr
         + changeover_expr
+        + holding_expr
         + stability_expr
         + wip_tiebreak_expr
         + frozen_guard_expr
@@ -820,17 +1009,40 @@ def solve_cpsat_schedule(
                     model.AddHint(cum_s_lot[i, d], run_s_l)
                     model.AddHint(cum_g_u[i, d], run_g_u)
 
-            for (l, d), ci_var in c_intra.items():
-                stage_items = [i for i in prod_items if (i, l, d) in x_lot]
-                active_cnt = sum(y_hint[i, l, d] for i in stage_items)
-                model.AddHint(ci_var, max(0, active_cnt - 1))
-                if d >= 1:
-                    for i in stage_items:
-                        if (i, l, d) in c_inter:
-                            model.AddHint(
-                                c_inter[i, l, d],
-                                max(0, y_hint[i, l, d] - y_hint.get((i, l, d - 1), 0)),
-                            )
+            for l in all_lines:
+                stage_items = [i for i in prod_items if line_stage[l] == typ[i]]
+                prev_hrun = 0
+                prev_st_map: dict[str, int] = {i: 0 for i in stage_items}
+                for idx_w, d in enumerate(workdays_by_line[l]):
+                    active_items_d = [i for i in stage_items if (i, l, d) in x_lot]
+                    active_cnt = sum(y_hint[i, l, d] for i in active_items_d)
+                    act_h = 1 if active_cnt > 0 else 0
+                    model.AddHint(c_intra[l, d], max(0, active_cnt - 1))
+                    model.AddHint(line_active[l, d], act_h)
+
+                    if idx_w == 0:
+                        curr_hrun = act_h
+                        curr_st_map = {i: y_hint.get((i, l, d), 0) for i in stage_items}
+                        for i in stage_items:
+                            if (i, l, d) not in y:
+                                model.AddHint(setup_state[i, l, d], 0)
+                    else:
+                        curr_hrun = 1 if (prev_hrun == 1 or act_h == 1) else 0
+                        model.AddHint(has_run[l, d], curr_hrun)
+                        curr_st_map = {}
+                        for i in stage_items:
+                            yi = y_hint.get((i, l, d), 0)
+                            st_h = yi if act_h == 1 else prev_st_map[i]
+                            curr_st_map[i] = st_h
+                            model.AddHint(setup_state[i, l, d], st_h)
+                            if (i, l, d) in c_inter:
+                                model.AddHint(
+                                    c_inter[i, l, d],
+                                    max(0, yi - prev_st_map[i] - (1 - prev_hrun)),
+                                )
+
+                    prev_hrun = curr_hrun
+                    prev_st_map = curr_st_map
 
             ot_hint: dict[str, int] = {}
             fg_ot_used: dict[str, int] = {}
@@ -884,6 +1096,9 @@ def solve_cpsat_schedule(
     solver.parameters.relative_gap_limit = float(relative_gap_limit)
     solver.parameters.num_workers = num_workers
     solver.parameters.random_seed = 2027
+    if H > 40 and remaining_budget <= 4.0:
+        # Skip heavy presolve probing on long-horizon interactive solves so warm-start LNS starts immediately
+        solver.parameters.cp_model_probing_level = 0
 
     raw_status = solver.Solve(model)
     elapsed = time.perf_counter() - start_wall

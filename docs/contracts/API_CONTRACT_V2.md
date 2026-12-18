@@ -33,8 +33,9 @@ payload = run_daily_reschedule(
     data_dir="data_2",
     current_day=5,
     delay_overrides={"PO0006": 2},        # Optional: keyed by po_id OR material_id (e.g. "RM_DRV_IC")
-    weight_overrides={"ORD023": 3.0},     # Optional: priority weight multiplier keyed by order_id OR customer_id
+    weight_overrides={"ORD023": 3.0},     # Optional: float multiplier OR {"multiplier": 5.0, "strict_lock": True}
     deadline_extensions={"ORD007": 2},    # Optional: +k day extension keyed by order_id OR customer_id
+    strict_locks=["ORD023"],              # Optional: lock contractual deadlines (>=5x weight, disables extensions)
     selected_option="Option B",           # "Option A" | "Option B" | "Option C"
     horizon_days=None,                    # Optional horizon override
     max_time_in_seconds=2.0,              # Per-option concurrent CP-SAT budget
@@ -52,9 +53,9 @@ payload = run_daily_reschedule(
 | `metadata` | `object` | Run context (`source_format`, `planning_start_date`, `current_day`, `current_date`, `horizon_days`, `selected_option`, `solver_status`, `solver_runtime_sec`, `total_runtime_sec`, `active_delay_alerts`, `applied_overrides`, `synthetic_data_disclosure`). |
 | `schedules` | `array<object>` | Daily line-by-line production blocks for `selected_option` (`line_id, stage, day, date, item_id, size_inch, start_qty, good_qty, is_changeover, changeover_cost_usd`). Powers **Screen 1–2 Gantt Chart**. |
 | `cost_summary` | `object` | Monetary KPI card totals (`currency, total_cost, changeover_cost_total, late_penalty_cost_total, holding_cost_total, total_changeovers, overall_otd_pct, cost_saved_vs_sap_static, cost_saved_pct_vs_sap_static`). |
-| `order_status` | `array<object>` | Per-order delivery & buffer breakdown (`order_id, customer_id, customer_tier, customer_segment, fg_id, qty, raw_delivery_due_day, raw_delivery_due_date, testing_lead_days, customs_lead_days, effective_assembly_due_day, effective_assembly_due_date, extension_days, weight_multiplier, is_deadline_negotiable, max_extension_days, projected_completion_day, on_time_qty, shortfall_qty, horizon_filled_qty, fill_rate_pct, contract_penalty, negotiation_recommendation`). |
-| `negotiation_candidates` | `array<object>` | Ranked top-5 bottleneck orders eligible for client deadline negotiation (`order_id, customer_id, fg_id, shortfall_qty, contract_penalty, suggested_extension_days, max_extension_days, projected_cost_saving_est, rationale`). Powers **Screen 3–4 Negotiation Drawer**. |
-| `tradeoff_options` | `object` | Keyed by `"Option A"`, `"Option B"`, `"Option C"`; each holds `scenario_name, short_code, status, arrival_mode, runtime_sec, cost_summary, kpis`. |
+| `order_status` | `array<object>` | Per-order delivery & buffer breakdown (`order_id, customer_id, customer_tier, customer_segment, fg_id, qty, raw_delivery_due_day, raw_delivery_due_date, testing_lead_days, customs_lead_days, effective_assembly_due_day, effective_assembly_due_date, extension_days, weight_multiplier, strict_deadline_lock, is_deadline_negotiable, max_extension_days, projected_completion_day, on_time_qty, shortfall_qty, horizon_filled_qty, fill_rate_pct, contract_penalty, negotiation_recommendation`). |
+| `negotiation_candidates` | `array<object>` | Ranked top-3 bottleneck orders eligible for client deadline negotiation with solver-verified CP-SAT counterfactual deltas (`order_id, customer_id, fg_id, shortfall_qty, contract_penalty, suggested_extension_days, max_extension_days, projected_cost_saving, projected_cost_saving_est, projected_changeover_saving, projected_penalty_saving, changeovers_avoided, evaluation_method, rationale`). Powers **Screen 3–4 Negotiation Drawer**. |
+| `tradeoff_options` | `object` | Keyed by `"Option A"` (*Strict Contract & VIP Protection*), `"Option B"` (*Minimum Total Cost — Recommended*), `"Option C"` (*Low-Changeover & Negotiation-Assisted*); each holds `scenario_name, short_code, status, arrival_mode, runtime_sec, cost_summary, kpis` (including `Changeover_Cost_USD`, `Total_Disruption_Cost_USD`, `Cost_Saved_vs_SAP_USD`). |
 | `sap_baseline_comparison` | `array<object>` | Uniform comparison rows for `SAP Static`, `FCFS`, `Option A`, `Option B`, `Option C` (`method, short_code, status, overall_otd_pct, vip_otd_pct, std_otd_pct, eco_otd_pct, total_cost_usd, changeover_cost_usd, late_penalty_cost_usd, holding_cost_usd, total_changeovers, schedule_stability_pct, solver_runtime_sec`). |
 | `explanation_text` | `string` | 100% deterministic offline Markdown briefing quoting exact CP-SAT & evaluator figures. |
 | `explanation_bullets` | `array<string>` | Concise bullet strings for UI summary cards. |
