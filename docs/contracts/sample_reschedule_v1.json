@@ -11,8 +11,8 @@
     "solver_status": "FEASIBLE",
     "lot_size_used": 1,
     "capacity_mode": "unit",
-    "solver_runtime_sec": 1.626,
-    "total_runtime_sec": 4.359,
+    "solver_runtime_sec": 1.63,
+    "total_runtime_sec": 4.33,
     "active_delay_alerts": [],
     "applied_overrides": {
       "delay_overrides": {},
@@ -1501,7 +1501,7 @@
       "short_code": "Option A",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 1.645,
+      "runtime_sec": 1.619,
       "lot_size": 1,
       "capacity_mode": "unit",
       "cost_summary": {
@@ -1533,7 +1533,7 @@
         "Total_Changeovers": 68,
         "Changeover_Cap_Lost_Units": 875,
         "Schedule_Stability_Pct": 61.6,
-        "Solver_Runtime_Sec": 1.645
+        "Solver_Runtime_Sec": 1.619
       }
     },
     "Option B": {
@@ -1541,7 +1541,7 @@
       "short_code": "Option B",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 1.626,
+      "runtime_sec": 1.63,
       "lot_size": 1,
       "capacity_mode": "unit",
       "cost_summary": {
@@ -1573,7 +1573,7 @@
         "Total_Changeovers": 67,
         "Changeover_Cap_Lost_Units": 875,
         "Schedule_Stability_Pct": 59.54,
-        "Solver_Runtime_Sec": 1.626
+        "Solver_Runtime_Sec": 1.63
       }
     },
     "Option C": {
@@ -1581,7 +1581,7 @@
       "short_code": "Option C",
       "status": "FEASIBLE",
       "arrival_mode": "planned",
-      "runtime_sec": 1.625,
+      "runtime_sec": 1.626,
       "lot_size": 1,
       "capacity_mode": "unit",
       "cost_summary": {
@@ -1613,7 +1613,7 @@
         "Total_Changeovers": 67,
         "Changeover_Cap_Lost_Units": 875,
         "Schedule_Stability_Pct": 59.49,
-        "Solver_Runtime_Sec": 1.625
+        "Solver_Runtime_Sec": 1.626
       }
     }
   },
@@ -1632,7 +1632,7 @@
       "holding_cost_usd": 145440.06,
       "total_changeovers": 68,
       "schedule_stability_pct": 100.0,
-      "solver_runtime_sec": 0.087
+      "solver_runtime_sec": 0.08
     },
     {
       "method": "Baseline 1: FCFS Dispatching",
@@ -1648,7 +1648,7 @@
       "holding_cost_usd": 143717.79,
       "total_changeovers": 66,
       "schedule_stability_pct": 100.0,
-      "solver_runtime_sec": 0.084
+      "solver_runtime_sec": 0.078
     },
     {
       "method": "Option A (Strict Contract & VIP Protection)",
@@ -1664,7 +1664,7 @@
       "holding_cost_usd": 145981.09,
       "total_changeovers": 68,
       "schedule_stability_pct": 61.6,
-      "solver_runtime_sec": 1.645
+      "solver_runtime_sec": 1.619
     },
     {
       "method": "Option B (Minimum Total Cost \u2014 Recommended)",
@@ -1680,7 +1680,7 @@
       "holding_cost_usd": 147738.99,
       "total_changeovers": 67,
       "schedule_stability_pct": 59.54,
-      "solver_runtime_sec": 1.626
+      "solver_runtime_sec": 1.63
     },
     {
       "method": "Option C (Low-Changeover & Negotiation-Assisted)",
@@ -1696,14 +1696,39 @@
       "holding_cost_usd": 147757.18,
       "total_changeovers": 67,
       "schedule_stability_pct": 59.49,
-      "solver_runtime_sec": 1.625
+      "solver_runtime_sec": 1.626
     }
   ],
-  "explanation_text": "### Executive AI-APS Rescheduling Recommendation\n**Active ERP Trigger:** Nominal daily planning run at Day 0 (no active material delay alerts)\n- **Headline Business Impact (`Option B` vs. `SAP Static`):** Recommended **Option B (Balanced & ODM-Fair)** achieves **100.0%** overall OTD (`+0.0 pp` vs. baseline) and saves **\\$0.00** in contractual SLA late-delivery penalties inside **1.63s** (replacing ~3.5-4.0 hours of manual Excel MRP rework).\n\n#### Pareto Scenario Breakdown\n1. **Option A \u2014 VIP-First & Risk-Averse (`PLANNED` buffer):** Delivers **100.0%** VIP OTD (overall OTD **100.0%**, SLA penalty **\\$0.00**). Prioritizes shared `DRV_IC` and `PANEL_MOD_55` inventory for flagship `VIP` orders under conservative P90 arrival windows, leaving `STD` at **100.0%** and `ECO` at **100.0%**.\n2. **Option B \u2014 Balanced & ODM-Fair (`PLANNED` buffer, Recommended):** Maintains **100.0%** VIP OTD while lifting `STD` to **100.0%** and `ECO` to **100.0%** via soft ODM $\\epsilon$-fairness protection (overall OTD **100.0%**, SLA penalty **\\$0.00**, Shared-BOM utilization **88.8%**, Stability **59.5%**).\n3. **Option C \u2014 Stability & Low-Changeover (`PLANNED` buffer):** Maximizes shop-floor continuity with a **59.5%** Schedule Stability Index and limits line setups to **67** total changeovers (`875` capacity units lost), achieving **100.0%** overall OTD and **\\$0.00** SLA penalty.\n\n#### Planner Action Guidance (`MES` Release)\n- **Approve `Option B`** for standard multi-brand ODM operations where preserving contractual relationships across `VIP`, `STD`, and `ECO` accounts is critical.\n- **Switch to `Option A`** only if executive leadership mandates 100% protection of Tier-1 `VIP` retail launches despite severe maritime port congestion.\n- **Switch to `Option C`** when `MES` material kitting or SMT feeder changeovers are already locked for the current shift.",
+  "swap_analysis": {
+    "affected_materials": [],
+    "affected_fg_skus": [],
+    "postponed_orders": [],
+    "promoted_orders": [
+      {
+        "fg_id": "TV43_FHD_ECO",
+        "order_id": "ORD_003",
+        "customer_id": "Brand_C_ECO",
+        "customer_tier": "ECO",
+        "ai_first_day": 0,
+        "sap_first_day": 1,
+        "first_day_shift": -1,
+        "weighted_day_shift": -0.21,
+        "early_qty_delta": 0,
+        "material_delayed": false,
+        "lines": [
+          "FG_L2",
+          "FG_L3"
+        ]
+      }
+    ],
+    "early_window_units_recovered": 6,
+    "action_summary": "AI rescheduler promoted material-ready order(s) ORD_003 (Brand_C_ECO / TV43_FHD_ECO, pulled to Day 0) onto active lines (recovering +6 early-window TV units vs. Legacy SAP)."
+  },
+  "explanation_text": "### Executive AI-APS Rescheduling Recommendation\n- **Trigger:** Nominal daily planning run at Day 0 (no active material delay alerts).\n- **Action:** AI rescheduler promoted material-ready order(s) ORD_003 (Brand_C_ECO / TV43_FHD_ECO, pulled to Day 0) onto active lines (recovering +6 early-window TV units vs. Legacy SAP).\n- **Cost Impact (Option B vs. SAP Static):** Total disruption cost \\$1,286,738.99 (Changeover \\$1,139,000.00 [67 switches] + Contract Penalty \\$0.00 + Holding \\$147,738.99) \u2014 saves \\$14,701.07 (+1.1%) [Changeover delta: \\$+17,000.00, Penalty delta: \\$+0.00], delivering 100.0% OTD (+0.0 pp) in 1.63s.\n- **Negotiation Advice:** Request a +3-day deadline extension from Brand_C_ECO on ORD_003 (TV43_FHD_ECO) to save \\$32,356.76 (Changeover saving: \\$34,000.00 [2 switch(es) avoided], SLA penalty saving: \\$0.00); if the client refuses, lock the deadline or boost its priority weight.\n\n#### Pareto Scenario Breakdown\n1. **Option A \u2014 Strict Contract & VIP Protection (`PLANNED` policy):** Delivers **100.0%** VIP OTD (overall OTD **100.0%**, Total Cost **\\$1,301,981.09** = Changeover **\\$1,156,000.00** + SLA Penalty **\\$0.00**). Enforces zero deadline extensions and prioritizes strict VIP contractual windows, leaving `STD` at **100.0%** and `ECO` at **100.0%**.\n2. **Option B \u2014 Minimum Total Cost (`PLANNED` policy, Recommended):** Achieves Total Cost **\\$1,286,738.99** (Changeover **\\$1,139,000.00** [67 switches] + SLA Penalty **\\$0.00**) with **100.0%** overall OTD (VIP **100.0%**, STD **100.0%**, ECO **100.0%**), Shared-BOM utilization **88.8%**, and Stability **59.5%**.\n3. **Option C \u2014 Low-Changeover & Negotiation-Assisted (`PLANNED` policy):** Minimizes 65\"/55\" line re-tooling to **67** total switches (Changeover Cost **\\$1,139,000.00**, `875` capacity units lost, Stability **59.5%**), achieving **100.0%** OTD and Total Cost **\\$1,286,757.18**.\n\n#### Planner Action Guidance (`MES` Release)\n- **Approve `Option B`** for daily ODM operations to minimize total financial loss across changeover switching, contractual SLA penalties, and WIP holding while protecting multi-tier fairness.\n- **Switch to `Option A`** when key clients refuse deadline extensions and enforce strict contractual launch dates.\n- **Switch to `Option C`** when combining client deadline negotiations (`+1..+3` days) with minimal line changeover disruption on the shop floor.",
   "explanation_bullets": [
     "Trigger: Nominal daily planning run at Day 0 (no active material delay alerts).",
-    "Selected Plan (Option B): achieves 100.00% OTD with total cost $1,286,738.99 (Changeover $1,139,000.00 + SLA Penalty $0.00 + Holding $147,738.99).",
-    "Comparison vs. Legacy SAP Static: saves $14,701.07 (+1.13%) in total disruption cost.",
-    "Top Negotiation Opportunity: ORD_003 (Brand_C_ECO, TV43_FHD_ECO) \u2014 request +3d extension to save $32,356.76 (changeover: $34,000.00, SLA penalty: $0.00)."
+    "Action: AI rescheduler promoted material-ready order(s) ORD_003 (Brand_C_ECO / TV43_FHD_ECO, pulled to Day 0) onto active lines (recovering +6 early-window TV units vs. Legacy SAP).",
+    "Cost Impact (Option B vs. SAP Static): Total disruption cost $1,286,738.99 (Changeover $1,139,000.00 [67 switches] + Contract Penalty $0.00 + Holding $147,738.99) \u2014 saves $14,701.07 (+1.1%) [Changeover delta: $+17,000.00, Penalty delta: $+0.00], delivering 100.0% OTD (+0.0 pp) in 1.63s.",
+    "Negotiation Advice: Request a +3-day deadline extension from Brand_C_ECO on ORD_003 (TV43_FHD_ECO) to save $32,356.76 (Changeover saving: $34,000.00 [2 switch(es) avoided], SLA penalty saving: $0.00); if the client refuses, lock the deadline or boost its priority weight."
   ]
 }

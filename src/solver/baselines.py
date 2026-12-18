@@ -1,9 +1,12 @@
-"""Three Benchmark Baselines for ODM TV Two-Stage Production Rescheduling.
+"""Benchmark Baselines for ODM TV Two-Stage Production Rescheduling.
 
-Maintains the 3 canonical baselines required by ``docs/PLANNING.md`` and ``AGENTS.md``:
-  1. FCFS (First-Come, First-Served Rule-Based Dispatching)
-  2. EDD / VIP-Priority Dispatching (Heuristic Shop-Floor Priority Rule)
-  3. Naive Deterministic CP-SAT (Point Forecast without Tail Risk Buffer or Fairness)
+Maintains the canonical baselines required by ``docs/PLANNING.md`` and ``AGENTS.md``:
+  1. Legacy SAP Static (``SAP_Deadline_Volume`` — static raw due-date + total client volume
+     dispatch without changeover batching or pre-ship buffer shift, executed against realized
+     shop-floor material delays)
+  2. FCFS (First-Come, First-Served Rule-Based Dispatching)
+  3. EDD / VIP-Priority Dispatching (Heuristic Shop-Floor Priority Rule)
+  4. Naive Deterministic CP-SAT (Point Forecast without Tail Risk Buffer or Fairness)
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ def _run_greedy_two_stage_dispatcher(
     disruption_delays: dict[str, int] | None = None,
     use_effective_due: bool = True,
     lot_size: int = 1,
+    separate_late_pass: bool = False,
 ) -> ScheduleResult:
     """Order-driven greedy two-stage shop-floor dispatcher preserving strict feasibility."""
     start_wall = time.perf_counter()
@@ -245,39 +249,53 @@ def _run_greedy_two_stage_dispatcher(
             else sorted_orders_exec["due_day"].astype(int)
         )
 
-    for r in sorted_orders_exec.itertuples(index=False):
-        f_id = str(r.fg_id)
-        qty_o = int(r.qty)
-        due_d = min(int(r.target_due_day), H - 1)
+    def _dispatch_order_until(f_id: str, qty_rem: int, cutoff_day: int) -> int:
+        if qty_rem <= 0 or cutoff_day < t0:
+            return qty_rem
+        curr_total_fg = oh.get(f_id, 0) + sum(daily_good_of(f_id, d) for d in range(cutoff_day + 1))
+        free_fg = max(0, curr_total_fg - allocated_fg_by_item[f_id])
+        use_existing = min(qty_rem, free_fg)
+        allocated_fg_by_item[f_id] += use_existing
+        qty_rem -= use_existing
+        if qty_rem <= 0:
+            return 0
 
-        # Two passes: first try to complete on or before due_day, then late days up to H - 1
-        for cutoff_day in (due_d, H - 1):
-            curr_total_fg = oh.get(f_id, 0) + sum(daily_good_of(f_id, d) for d in range(cutoff_day + 1))
-            free_fg = max(0, curr_total_fg - allocated_fg_by_item[f_id])
-            use_existing = min(qty_o, free_fg)
-            allocated_fg_by_item[f_id] += use_existing
-            qty_o -= use_existing
-            if qty_o <= 0:
-                break
+        fg_starts_est = int(math.ceil(100.0 * qty_rem / yld[f_id]))
+        for child_id, q_per in bom_children.get(f_id, []):
+            if typ[child_id] == "SF":
+                sf_cutoff = cutoff_day - lag[child_id]
+                if sf_cutoff >= t0:
+                    sf_free = cum_avail_child(child_id, cutoff_day) - cum_consumed_child(
+                        child_id, H - 1
+                    )
+                    sf_short = max(0, q_per * fg_starts_est - max(0, sf_free))
+                    if sf_short > 0:
+                        schedule_item_by_cutoff(child_id, sf_short, sf_cutoff)
 
-            # Pre-stage required SF subassemblies before scheduling FG on days up to cutoff_day
-            fg_starts_est = int(math.ceil(100.0 * qty_o / yld[f_id]))
-            for child_id, q_per in bom_children.get(f_id, []):
-                if typ[child_id] == "SF":
-                    sf_cutoff = cutoff_day - lag[child_id]
-                    if sf_cutoff >= t0:
-                        sf_free = cum_avail_child(child_id, cutoff_day) - cum_consumed_child(
-                            child_id, H - 1
-                        )
-                        sf_short = max(0, q_per * fg_starts_est - max(0, sf_free))
-                        if sf_short > 0:
-                            schedule_item_by_cutoff(child_id, sf_short, sf_cutoff)
+        added_fg = schedule_item_by_cutoff(f_id, qty_rem, cutoff_day)
+        allocated_fg_by_item[f_id] += min(qty_rem, added_fg)
+        qty_rem -= min(qty_rem, added_fg)
+        return qty_rem
 
-            added_fg = schedule_item_by_cutoff(f_id, qty_o, cutoff_day)
-            allocated_fg_by_item[f_id] += min(qty_o, added_fg)
-            qty_o -= min(qty_o, added_fg)
-            if qty_o <= 0:
-                break
+    if separate_late_pass:
+        # Pass 1 across all orders (on-time deadlines first), then Pass 2 (late horizon recovery)
+        leftovers: list[tuple[str, int]] = []
+        for r in sorted_orders_exec.itertuples(index=False):
+            f_id = str(r.fg_id)
+            due_d = min(int(r.target_due_day), H - 1)
+            rem = _dispatch_order_until(f_id, int(r.qty), due_d)
+            if rem > 0:
+                leftovers.append((f_id, rem))
+        for f_id, rem in leftovers:
+            _dispatch_order_until(f_id, rem, H - 1)
+    else:
+        for r in sorted_orders_exec.itertuples(index=False):
+            f_id = str(r.fg_id)
+            qty_o = int(r.qty)
+            due_d = min(int(r.target_due_day), H - 1)
+            qty_o = _dispatch_order_until(f_id, qty_o, due_d)
+            if qty_o > 0:
+                _dispatch_order_until(f_id, qty_o, H - 1)
 
     # Materialize schedule_df with exact integer yield reconciliation per (item_id, day)
     rows = []
@@ -328,6 +346,124 @@ def _run_greedy_two_stage_dispatcher(
         runtime_sec=round(elapsed, 3),
         lot_size=L,
         capacity_mode=capacity_mode,
+    )
+
+
+def run_sap_static_baseline(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    arrival_mode: ArrivalMode = "planned",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    simulate_realized_delays: bool = True,
+) -> ScheduleResult:
+    """Legacy SAP Static Baseline (``SAP_Deadline_Volume``).
+
+    Replicates legacy ERP/SAP MRP production sequencing:
+      1. Sorts orders statically by raw delivery deadline (``etd_day`` / ``due_day`` ascending,
+         ignoring 7-day pre-shipment QC testing & customs clearance lead-time buffers),
+         breaking conflicts by **total client order volume** descending (so 60k-70k major
+         clients preempt 10k-20k smaller clients regardless of contractual penalty rate),
+         without optimizing ``~17,000`` changeover batching.
+      2. When ``simulate_realized_delays=True`` and upstream raw material delays exist
+         (``reported_delay_days != 0`` or ``disruption_delays``), SAP releases its static
+         nominal schedule assuming planned arrivals and then suffers shop-floor line
+         starvation, backlog deferral, and emergency changeovers when realized material
+         delays strike (simulated via ``simulate_realized_execution()``).
+    """
+    start_wall = time.perf_counter()
+
+    orders_df = bundle.orders.copy()
+    cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
+    orders_df["_cust_vol"] = orders_df["customer_id"].map(cust_vol).fillna(0).astype(int)
+    sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
+    sorted_orders = (
+        orders_df.sort_values(
+            by=[sort_col, "_cust_vol", "order_id"],
+            ascending=[True, False, True],
+        )
+        .drop(columns=["_cust_vol"])
+        .reset_index(drop=True)
+    )
+
+    raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
+    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
+    H = max(H, int(orders_df["due_day"].max()) + 1)
+
+    has_reported = (
+        "reported_delay_days" in raw_po_df.columns
+        and (raw_po_df["reported_delay_days"].fillna(0).astype(int) != 0).any()
+    )
+    has_shock = bool(disruption_delays and any(int(v) != 0 for v in disruption_delays.values()))
+
+    realized_po_df = compute_effective_po_arrivals(
+        po_df=raw_po_df,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        disruption_delays=disruption_delays,
+        use_ml_risk_buffer=(arrival_mode != "planned"),
+    )
+
+    if simulate_realized_delays and (has_reported or has_shock):
+        # Phase 1: Legacy SAP builds its static weekly schedule on nominal planned PO arrivals
+        nominal_po_df = raw_po_df.copy()
+        if "reported_delay_days" in nominal_po_df.columns:
+            nominal_po_df["reported_delay_days"] = 0
+        if "delay_reason" in nominal_po_df.columns:
+            nominal_po_df["delay_reason"] = "None"
+
+        static_res = _run_greedy_two_stage_dispatcher(
+            bundle=bundle,
+            sorted_orders=sorted_orders,
+            scenario_name="Legacy SAP Static (Deadline+Volume)",
+            short_code="SAP Static",
+            po_predictions=nominal_po_df,
+            arrival_mode="planned",
+            t0=t0,
+            horizon_days=H,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=None,
+            use_effective_due=False,
+        )
+
+        # Phase 2: Realize static SAP schedule on the shop floor under actual delayed material arrivals
+        from src.kpi.evaluator import simulate_realized_execution
+
+        executed_df = simulate_realized_execution(
+            planned_schedule_df=static_res.schedule_df,
+            bundle=bundle,
+            realized_po_df=realized_po_df,
+            horizon_days=H,
+        )
+        elapsed = time.perf_counter() - start_wall
+        return ScheduleResult(
+            scenario_name="Legacy SAP Static (Deadline+Volume)",
+            short_code="SAP Static",
+            status="HEURISTIC",
+            arrival_mode=arrival_mode,
+            horizon_days=H,
+            t0=t0,
+            schedule_df=executed_df,
+            effective_po_df=realized_po_df,
+            runtime_sec=round(elapsed, 3),
+            lot_size=static_res.lot_size,
+            capacity_mode=static_res.capacity_mode,
+        )
+
+    return _run_greedy_two_stage_dispatcher(
+        bundle=bundle,
+        sorted_orders=sorted_orders,
+        scenario_name="Legacy SAP Static (Deadline+Volume)",
+        short_code="SAP Static",
+        po_predictions=po_predictions,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        horizon_days=H,
+        baseline_schedule_df=baseline_schedule_df,
+        disruption_delays=disruption_delays,
+        use_effective_due=False,
     )
 
 
@@ -438,35 +574,50 @@ def run_all_baselines(
     baseline_schedule_df: pd.DataFrame | None = None,
     disruption_delays: dict[str, int] | None = None,
     max_time_in_seconds: float = 10.0,
+    include_sap_static: bool = False,
 ) -> dict[str, ScheduleResult]:
-    """Execute all 3 benchmark baselines."""
-    return {
-        "FCFS": run_fcfs_baseline(
+    """Execute canonical benchmark baselines (optionally including Legacy SAP Static)."""
+    out: dict[str, ScheduleResult] = {}
+    if include_sap_static:
+        out["SAP Static"] = run_sap_static_baseline(
             bundle=bundle,
             po_predictions=po_predictions,
-            arrival_mode="p50",
+            arrival_mode="planned",
             t0=t0,
             horizon_days=horizon_days,
             baseline_schedule_df=baseline_schedule_df,
             disruption_delays=disruption_delays,
-        ),
-        "EDD / VIP": run_edd_vip_baseline(
-            bundle=bundle,
-            po_predictions=po_predictions,
-            arrival_mode="p50",
-            t0=t0,
-            horizon_days=horizon_days,
-            baseline_schedule_df=baseline_schedule_df,
-            disruption_delays=disruption_delays,
-        ),
-        "Deterministic CP-SAT": run_naive_deterministic_cpsat(
-            bundle=bundle,
-            po_predictions=po_predictions,
-            point_mode="planned",
-            t0=t0,
-            horizon_days=horizon_days,
-            baseline_schedule_df=baseline_schedule_df,
-            disruption_delays=disruption_delays,
-            max_time_in_seconds=max_time_in_seconds,
-        ),
-    }
+        )
+    out.update(
+        {
+            "FCFS": run_fcfs_baseline(
+                bundle=bundle,
+                po_predictions=po_predictions,
+                arrival_mode="p50",
+                t0=t0,
+                horizon_days=horizon_days,
+                baseline_schedule_df=baseline_schedule_df,
+                disruption_delays=disruption_delays,
+            ),
+            "EDD / VIP": run_edd_vip_baseline(
+                bundle=bundle,
+                po_predictions=po_predictions,
+                arrival_mode="p50",
+                t0=t0,
+                horizon_days=horizon_days,
+                baseline_schedule_df=baseline_schedule_df,
+                disruption_delays=disruption_delays,
+            ),
+            "Deterministic CP-SAT": run_naive_deterministic_cpsat(
+                bundle=bundle,
+                po_predictions=po_predictions,
+                point_mode="planned",
+                t0=t0,
+                horizon_days=horizon_days,
+                baseline_schedule_df=baseline_schedule_df,
+                disruption_delays=disruption_delays,
+                max_time_in_seconds=max_time_in_seconds,
+            ),
+        }
+    )
+    return out

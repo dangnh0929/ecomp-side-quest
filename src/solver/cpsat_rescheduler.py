@@ -165,7 +165,7 @@ SCENARIO_PRESETS: dict[str, ScenarioWeights] = {
         late_cost_weight=1.0,
         chg_cost_weight=1.0,
         hold_cost_weight=1.0,
-        fairness_penalty_usd=40.0,
+        fairness_penalty_usd=250.0,
         unfill_penalty_mult=0.35,
         stab_cost_usd_per_unit=0.25,
         allow_deadline_extensions=True,
@@ -208,6 +208,8 @@ class ScheduleResult:
     objective_value: float = 0.0
     lot_size: int = 1
     capacity_mode: str = "unit"
+    order_ot_alloc: dict[str, int] = field(default_factory=dict)
+    order_fill_alloc: dict[str, int] = field(default_factory=dict)
 
 
 def compute_effective_due_series(orders_df: pd.DataFrame) -> pd.Series:
@@ -949,20 +951,25 @@ def solve_cpsat_schedule(
         + frozen_guard_expr
     )
 
-    # Auto-generate an L-quantized feasible EDF warm-start on long horizons (H > 35) when none provided
+    # Auto-generate an L-quantized feasible EDF warm-start on lot-scaled problems (L > 1) when none provided
     effective_warm_start_df = warm_start_schedule_df
     if (
         effective_warm_start_df is None
         and L > 1
-        and H > 35
         and baseline_schedule_df is None
     ):
         from src.solver.baselines import _run_greedy_two_stage_dispatcher
 
-        ws_orders = orders_df.sort_values(
-            by=["eff_due_day", "priority_weight", "order_id"],
-            ascending=[True, False, True],
-        ).reset_index(drop=True)
+        ws_orders = orders_df.copy()
+        ws_orders["_past_due"] = (ws_orders["eff_due_day"] < t0).astype(int)
+        ws_orders = (
+            ws_orders.sort_values(
+                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "order_id"],
+                ascending=[True, True, False, False, True],
+            )
+            .drop(columns=["_past_due"])
+            .reset_index(drop=True)
+        )
         ws_res = _run_greedy_two_stage_dispatcher(
             bundle=bundle,
             sorted_orders=ws_orders,
@@ -975,6 +982,7 @@ def solve_cpsat_schedule(
             disruption_delays=disruption_delays,
             use_effective_due=True,
             lot_size=L,
+            separate_late_pass=True,
         )
         effective_warm_start_df = ws_res.schedule_df
 
@@ -1158,12 +1166,16 @@ def solve_cpsat_schedule(
                     first_idx = grp.index[0]
                     sched_df.loc[first_idx, "good_qty"] += diff
         slacks_out = {k: int(solver.Value(v)) for k, v in s_tier.items()}
+        ot_alloc_out = {oid: int(solver.Value(v)) for oid, v in ot.items()}
+        fill_alloc_out = {oid: int(solver.Value(v)) for oid, v in fill.items()}
         obj_val = float(solver.ObjectiveValue())
     else:
         sched_df = pd.DataFrame(
             columns=["day", "line_id", "stage", "item_id", "start_qty", "good_qty"]
         )
         slacks_out = {}
+        ot_alloc_out = {}
+        fill_alloc_out = {}
         obj_val = float("nan")
 
     return ScheduleResult(
@@ -1180,6 +1192,8 @@ def solve_cpsat_schedule(
         objective_value=obj_val,
         lot_size=L,
         capacity_mode=capacity_mode,
+        order_ot_alloc=ot_alloc_out,
+        order_fill_alloc=fill_alloc_out,
     )
 
 

@@ -22,12 +22,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.explain.trade_off_narrator import generate_tradeoff_narrative
+from src.explain.trade_off_narrator import (
+    detect_order_swaps,
+    generate_tradeoff_narrative,
+    generate_v2_explanation_bullets,
+)
 from src.kpi.evaluator import EvaluationReport, build_comparison_table, evaluate_schedule
 from src.ml.delay_predictor import QuantileDelayPredictor
 from src.solver.baselines import (
     _run_greedy_two_stage_dispatcher,
     run_fcfs_baseline,
+    run_sap_static_baseline,
 )
 from src.solver.cpsat_rescheduler import (
     ODMDataBundle,
@@ -185,30 +190,15 @@ def _run_sap_static_baseline_preview(
     horizon_days: int,
     disruption_delays: dict[str, int],
 ) -> ScheduleResult:
-    """Legacy SAP Static rule: sort by raw delivery deadline ascending, then client total volume."""
-    orders_df = bundle.orders.copy()
-    cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
-    orders_df["_cust_vol"] = orders_df["customer_id"].map(cust_vol).fillna(0).astype(int)
-    sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
-    sorted_orders = (
-        orders_df.sort_values(
-            by=[sort_col, "_cust_vol", "order_id"],
-            ascending=[True, False, True],
-        )
-        .drop(columns=["_cust_vol"])
-        .reset_index(drop=True)
-    )
-    return _run_greedy_two_stage_dispatcher(
+    """Delegate to canonical ``run_sap_static_baseline()`` in ``src/solver/baselines.py``."""
+    return run_sap_static_baseline(
         bundle=bundle,
-        sorted_orders=sorted_orders,
-        scenario_name="Legacy SAP Static (Deadline+Volume)",
-        short_code="SAP Static",
         po_predictions=po_predictions,
         arrival_mode=arrival_mode,  # type: ignore[arg-type]
         t0=t0,
         horizon_days=horizon_days,
         disruption_delays=disruption_delays,
-        use_effective_due=False,
+        simulate_realized_delays=True,
     )
 
 
@@ -575,10 +565,17 @@ def run_daily_reschedule(
     def _build_warm_start() -> pd.DataFrame:
         ws_orders = bundle.orders.copy()
         ws_orders["eff_due_day"] = compute_effective_due_series(ws_orders)
-        ws_orders = ws_orders.sort_values(
-            by=["eff_due_day", "priority_weight", "order_id"],
-            ascending=[True, False, True],
-        ).reset_index(drop=True)
+        # Prioritize achievable orders (eff_due_day >= t0) ahead of already-past-due orders
+        # so past-due orders never steal scarce Day-t0 capacity/materials in the greedy warm-start
+        ws_orders["_past_due"] = (ws_orders["eff_due_day"] < t0).astype(int)
+        ws_orders = (
+            ws_orders.sort_values(
+                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "order_id"],
+                ascending=[True, True, False, False, True],
+            )
+            .drop(columns=["_past_due"])
+            .reset_index(drop=True)
+        )
         return _run_greedy_two_stage_dispatcher(
             bundle=bundle,
             sorted_orders=ws_orders,
@@ -591,6 +588,7 @@ def run_daily_reschedule(
             disruption_delays=resolved_delays,
             use_effective_due=True,
             lot_size=eff_lot_size,
+            separate_late_pass=(H > 35),
         ).schedule_df
 
     warm_start_df = _build_warm_start()
@@ -803,7 +801,14 @@ def run_daily_reschedule(
             }
         )
 
-    # 12. Deterministic offline explanation text & structured bullets
+    # 12. Deterministic offline order-swap detection & v2 narrative/bullets
+    swap_analysis = detect_order_swaps(
+        ai_schedule_df=sel_eval.executed_schedule_df,
+        sap_schedule_df=sap_eval.executed_schedule_df,
+        bundle=bundle,
+        active_delay_alerts=active_alerts,
+        t0=t0,
+    )
     disruption_summary = (
         f"{len(active_alerts)} active material delay alert(s) observed at Day {t0}"
         if active_alerts
@@ -814,31 +819,21 @@ def run_daily_reschedule(
         comp_df,
         disruption_context=disruption_summary,
         baseline_code="SAP Static",
+        selected_option=selected_option,
+        active_delay_alerts=active_alerts,
+        swap_analysis=swap_analysis,
+        negotiation_candidates=negotiation_candidates,
     )
-
-    explanation_bullets = [
-        f"Trigger: {disruption_summary}.",
-        (
-            f"Selected Plan ({selected_option}): achieves {sel_cost['overall_otd_pct']:.2f}% OTD "
-            f"with total cost ${sel_cost['total_cost']:,.2f} "
-            f"(Changeover ${sel_cost['changeover_cost_total']:,.2f} + "
-            f"SLA Penalty ${sel_cost['late_penalty_cost_total']:,.2f} + "
-            f"Holding ${sel_cost['holding_cost_total']:,.2f})."
-        ),
-        (
-            f"Comparison vs. Legacy SAP Static: saves ${sel_cost['cost_saved_vs_sap_static']:,.2f} "
-            f"({sel_cost['cost_saved_pct_vs_sap_static']:+.2f}%) in total disruption cost."
-        ),
-    ]
-    if negotiation_candidates:
-        top_cand = negotiation_candidates[0]
-        explanation_bullets.append(
-            f"Top Negotiation Opportunity: {top_cand['order_id']} ({top_cand['customer_id']}, "
-            f"{top_cand['fg_id']}) — request +{top_cand['suggested_extension_days']}d extension "
-            f"to save ${top_cand['projected_cost_saving']:,.2f} "
-            f"(changeover: ${top_cand['projected_changeover_saving']:,.2f}, "
-            f"SLA penalty: ${top_cand['projected_penalty_saving']:,.2f})."
-        )
+    explanation_bullets = generate_v2_explanation_bullets(
+        comp_df,
+        selected_option=selected_option,
+        baseline_code="SAP Static",
+        disruption_context=disruption_summary,
+        active_delay_alerts=active_alerts,
+        swap_analysis=swap_analysis,
+        negotiation_candidates=negotiation_candidates,
+        escape_dollar=False,
+    )
 
     total_wall = round(time.perf_counter() - wall_start, 3)
 
@@ -872,6 +867,7 @@ def run_daily_reschedule(
         "negotiation_candidates": negotiation_candidates,
         "tradeoff_options": tradeoff_options_dict,
         "sap_baseline_comparison": sap_baseline_comparison,
+        "swap_analysis": swap_analysis,
         "explanation_text": explanation_md,
         "explanation_bullets": explanation_bullets,
     }

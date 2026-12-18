@@ -627,6 +627,31 @@ def apply_observed_material_updates(
     active_alerts: list[dict[str, Any]] = []
 
     if material_plan_updates is None or material_plan_updates.empty:
+        # Also surface exogenous delays populated directly in v2 CSV po_arrivals (reported_delay_days != 0)
+        if "reported_delay_days" in po_df.columns:
+            for row in po_df.itertuples(index=False):
+                rep_d = int(getattr(row, "reported_delay_days", 0))
+                reason_raw = str(getattr(row, "delay_reason", "None")).strip() or "None"
+                if rep_d != 0 or reason_raw.lower() != "none":
+                    planned_d = int(row.planned_arrival_day)
+                    active_alerts.append(
+                        {
+                            "po_id": str(row.po_id),
+                            "material_id": str(row.item_id),
+                            "supplier_id": str(getattr(row, "supplier_id", "")),
+                            "qty": int(row.qty),
+                            "update_day": int(current_day),
+                            "update_date": None,
+                            "planned_arrival_day": planned_d,
+                            "new_eta_day": planned_d + rep_d,
+                            "new_eta_date": None,
+                            "reported_delay_days": rep_d,
+                            "delay_reason": normalize_delay_reason(reason_raw),
+                            "delay_reason_raw": reason_raw,
+                            "channel": normalize_channel(getattr(row, "reported_by_dept", "Purchasing")),
+                        }
+                    )
+            active_alerts.sort(key=lambda a: (a["new_eta_day"], -a["reported_delay_days"], a["po_id"]))
         return po_df, active_alerts
 
     observed = material_plan_updates[

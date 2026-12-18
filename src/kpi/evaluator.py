@@ -243,7 +243,8 @@ def evaluate_schedule(
         starts_by_ild[i, l, d] = starts_by_ild.get((i, l, d), 0) + s_q
 
     # 1 & 2. EDF Order Fulfillment (against effective_assembly_due_day), Tier OTD%, and SLA Cost ($)
-    # Within each FG SKU, allocate cumulative good output in effective-EDF + priority order
+    # Prefer solver-verified CP-SAT order allocation when non-simulated and physically EDF-backed;
+    # otherwise fall back to deterministic effective-EDF + priority greedy allocation.
     order_rows = []
     fg_shipped_on_time: dict[str, int] = {}
     fg_shipped_total: dict[str, int] = {}
@@ -255,6 +256,45 @@ def evaluate_schedule(
         ascending=[True, False, False, True],
     )
 
+    use_solver_alloc = False
+    if (
+        not simulate_realized
+        and result.order_ot_alloc
+        and set(orders_eval["order_id"].astype(str)).issubset(result.order_ot_alloc.keys())
+    ):
+        # Independently verify cumulative EDF & horizon physical backing before accepting solver allocation
+        alloc_valid = True
+        for f, f_grp in orders_eval.groupby("fg_id"):
+            f_str = str(f)
+            cum_end = oh.get(f_str, 0) + sum(good_by_id_day.get((f_str, tau), 0) for tau in range(H))
+            tot_fill = 0
+            for r_chk in f_grp.itertuples(index=False):
+                oid_c = str(r_chk.order_id)
+                ot_c = int(result.order_ot_alloc.get(oid_c, 0))
+                fl_c = int(result.order_fill_alloc.get(oid_c, ot_c))
+                if not (0 <= ot_c <= fl_c <= int(r_chk.qty)):
+                    alloc_valid = False
+                    break
+                tot_fill += fl_c
+            if not alloc_valid or tot_fill > cum_end:
+                alloc_valid = False
+                break
+            for eff_cut in sorted(f_grp["eff_due_day"].astype(int).unique()):
+                cut_d = min(eff_cut, H - 1)
+                cum_cut = oh.get(f_str, 0) + sum(
+                    good_by_id_day.get((f_str, tau), 0) for tau in range(cut_d + 1)
+                )
+                req_cut = sum(
+                    int(result.order_ot_alloc[str(oid_c)])
+                    for oid_c in f_grp[f_grp["eff_due_day"] <= eff_cut]["order_id"]
+                )
+                if req_cut > cum_cut:
+                    alloc_valid = False
+                    break
+            if not alloc_valid:
+                break
+        use_solver_alloc = alloc_valid
+
     for r in sorted_orders.itertuples(index=False):
         oid = str(r.order_id)
         f = str(r.fg_id)
@@ -265,16 +305,20 @@ def evaluate_schedule(
         eff_due_raw = int(r.eff_due_day)
         eff_due_d = min(eff_due_raw, H - 1)
 
-        cum_good_due = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(eff_due_d + 1))
-        rem_due = max(0, cum_good_due - fg_shipped_on_time.get(f, 0))
-        ot_units = min(qty_o, rem_due)
-        fg_shipped_on_time[f] = fg_shipped_on_time.get(f, 0) + ot_units
+        if use_solver_alloc:
+            ot_units = int(result.order_ot_alloc[oid])
+            fill_units = int(result.order_fill_alloc.get(oid, ot_units))
+        else:
+            cum_good_due = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(eff_due_d + 1))
+            rem_due = max(0, cum_good_due - fg_shipped_on_time.get(f, 0))
+            ot_units = min(qty_o, rem_due)
+            fg_shipped_on_time[f] = fg_shipped_on_time.get(f, 0) + ot_units
 
-        cum_good_end = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(H))
-        rem_end = max(0, cum_good_end - fg_shipped_total.get(f, 0))
-        # Ensure total fulfilled >= on-time fulfilled
-        fill_units = max(ot_units, min(qty_o, rem_end))
-        fg_shipped_total[f] = fg_shipped_total.get(f, 0) + fill_units
+            cum_good_end = oh.get(f, 0) + sum(good_by_id_day.get((f, tau), 0) for tau in range(H))
+            rem_end = max(0, cum_good_end - fg_shipped_total.get(f, 0))
+            # Ensure total fulfilled >= on-time fulfilled
+            fill_units = max(ot_units, min(qty_o, rem_end))
+            fg_shipped_total[f] = fg_shipped_total.get(f, 0) + fill_units
 
         short_on_time = qty_o - ot_units
         sla_cost = round(float(r.late_penalty_per_unit) * short_on_time, 2)
