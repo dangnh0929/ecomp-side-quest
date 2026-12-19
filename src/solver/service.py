@@ -39,6 +39,7 @@ from src.solver.cpsat_rescheduler import (
     SCENARIO_PRESETS,
     ScenarioWeights,
     ScheduleResult,
+    build_effective_shipments_table,
     build_item_disruption_map,
     compute_effective_due_series,
     compute_effective_po_arrivals,
@@ -53,11 +54,12 @@ from src.solver.data2_loader import (
 from src.solver.negotiation import (
     _clone_bundle_with_orders,
     apply_negotiation_overrides,
+    apply_shipment_overrides,
     recommend_deadline_negotiations,
 )
 
 
-CONTRACT_VERSION = "2.0.0"
+CONTRACT_VERSION = "2.1.0"
 
 SYNTHETIC_DATA_DISCLOSURE = (
     "Disclosure (ecomp2027 Compliance): This demonstration operates exclusively on a "
@@ -65,23 +67,52 @@ SYNTHETIC_DATA_DISCLOSURE = (
     "confidential corporate records."
 )
 
-# Read-only cache of loaded raw bundles keyed by (resolved_path, latest_mtime)
-_BUNDLE_CACHE: dict[tuple[str, float], ODMDataBundle] = {}
+# Read-only cache of loaded raw bundles keyed by resolved paths, mtimes, and loader config
+_BUNDLE_CACHE: dict[tuple[Any, ...], ODMDataBundle] = {}
 
 
-def _dir_latest_mtime(path: Path) -> float:
-    if not path.exists():
-        return 0.0
-    mtimes = [p.stat().st_mtime for p in path.iterdir() if p.is_file()]
-    return max(mtimes) if mtimes else path.stat().st_mtime
+def _path_mtime_sig(path: str | Path | None) -> tuple[str, float]:
+    if path is None:
+        return ("", 0.0)
+    p = Path(path).resolve()
+    if not p.exists():
+        return (str(p), 0.0)
+    if p.is_file():
+        return (str(p), p.stat().st_mtime)
+    mtimes = [child.stat().st_mtime for child in p.iterdir() if child.is_file()]
+    return (str(p), max(mtimes) if mtimes else p.stat().st_mtime)
 
 
-def _load_bundle_cached(data_dir: str | Path) -> ODMDataBundle:
+def _load_bundle_cached(
+    data_dir: str | Path = "data_2",
+    *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+    economic_changeover_cost_usd: float | None = None,
+    enforce_full_shipments: bool = True,
+) -> ODMDataBundle:
     """Load an ODMDataBundle and return a fresh isolated copy so callers never mutate cache."""
-    resolved = Path(data_dir).resolve()
-    key = (str(resolved), _dir_latest_mtime(resolved))
+    key = (
+        _path_mtime_sig(data_dir),
+        _path_mtime_sig(context_path),
+        _path_mtime_sig(orders_path),
+        _path_mtime_sig(production_path),
+        _path_mtime_sig(materials_path),
+        None if economic_changeover_cost_usd is None else round(float(economic_changeover_cost_usd), 4),
+        bool(enforce_full_shipments),
+    )
     if key not in _BUNDLE_CACHE:
-        _BUNDLE_CACHE[key] = load_odm_bundle(resolved)
+        _BUNDLE_CACHE[key] = load_odm_bundle(
+            data_dir,
+            context_path=context_path,
+            orders_path=orders_path,
+            production_path=production_path,
+            materials_path=materials_path,
+            economic_changeover_cost_usd=economic_changeover_cost_usd,
+            enforce_full_shipments=enforce_full_shipments,
+        )
     cached = _BUNDLE_CACHE[key]
     return ODMDataBundle(
         items=cached.items.copy(),
@@ -278,7 +309,15 @@ def _build_cost_summary(
         "holding_cost_total": holding_usd,
         "total_changeovers": chg_events,
         "changeover_events_priced": chg_events,
+        "economic_changeover_cost_per_switch_usd": (
+            round(float(bundle.lines["changeover_cost"].mean()), 2)
+            if not bundle.lines.empty
+            else DEFAULT_CHANGEOVER_COST_USD
+        ),
         "overall_otd_pct": float(ks["OTD_Pct"]),
+        "shipment_otd_pct": float(ks.get("Shipment_OTD_Pct", ks["OTD_Pct"])),
+        "on_time_shipments": int(ks.get("On_Time_Shipments", 0)),
+        "total_shipments": int(ks.get("Total_Shipments", 0)),
         "cost_saved_vs_sap_static": saved_vs_sap,
         "cost_saved_pct_vs_sap_static": saved_pct,
     }
@@ -329,6 +368,52 @@ def _estimate_projected_completion_days(
     return completion_map
 
 
+def _build_shipment_status_list(
+    report: EvaluationReport,
+    bundle: ODMDataBundle,
+) -> list[dict[str, Any]]:
+    """Build per-``shipment_id`` delivery records enforcing ``partial_allowed = 0`` full-shipment OTD."""
+    if report.shipment_fulfillment_df is None or report.shipment_fulfillment_df.empty:
+        return []
+
+    ship_status_list: list[dict[str, Any]] = []
+    for r in report.shipment_fulfillment_df.itertuples(index=False):
+        raw_due = int(r.raw_delivery_due_day)
+        eff_due = int(r.effective_assembly_due_day)
+        proj_day = int(r.projected_completion_day) if pd.notna(r.projected_completion_day) else None
+        ship_status_list.append(
+            {
+                "shipment_id": str(r.shipment_id),
+                "order_id": str(r.order_id),
+                "customer_id": str(r.customer_id),
+                "customer_tier": str(r.customer_tier),
+                "fg_id": str(r.fg_id),
+                "ship_qty": int(r.ship_qty),
+                "raw_delivery_due_day": raw_due,
+                "raw_delivery_due_date": _day_to_iso(bundle.planning_start_date, raw_due),
+                "testing_lead_days": int(r.testing_lead_days),
+                "customs_lead_days": int(r.customs_lead_days),
+                "effective_assembly_due_day": eff_due,
+                "effective_assembly_due_date": _day_to_iso(bundle.planning_start_date, eff_due),
+                "projected_completion_day": proj_day,
+                "projected_completion_date": (
+                    _day_to_iso(bundle.planning_start_date, proj_day)
+                    if proj_day is not None
+                    else None
+                ),
+                "partial_allowed": bool(r.partial_allowed),
+                "delivered_on_time": bool(r.delivered_on_time),
+                "on_time_qty": int(r.on_time_units),
+                "shortfall_qty": int(r.late_or_unfilled_units),
+                "horizon_filled_qty": int(r.horizon_filled_units),
+                "days_late": int(r.days_late),
+                "fill_rate_pct": float(r.fill_rate_pct),
+                "contract_penalty": round(float(r.sla_penalty_cost), 2),
+            }
+        )
+    return ship_status_list
+
+
 def _build_order_status_list(
     report: EvaluationReport,
     bundle: ODMDataBundle,
@@ -338,11 +423,19 @@ def _build_order_status_list(
     negotiation_candidates: list[dict[str, Any]],
     horizon_days: int,
 ) -> list[dict[str, Any]]:
-    """Build per-order status records enriched with solver-verified negotiation recommendations."""
+    """Build per-order status records rolled up from ``shipment_id`` results with negotiation advice."""
     orders_meta = bundle.orders.set_index("order_id")
-    completion_map = _estimate_projected_completion_days(
+    fallback_completion_map = _estimate_projected_completion_days(
         report.executed_schedule_df, bundle, horizon_days
     )
+    ship_comp_by_oid: dict[str, int | None] = {}
+    if report.shipment_fulfillment_df is not None and not report.shipment_fulfillment_df.empty:
+        for oid_k, s_grp in report.shipment_fulfillment_df.groupby("order_id"):
+            if s_grp["projected_completion_day"].isna().any():
+                ship_comp_by_oid[str(oid_k)] = None
+            else:
+                ship_comp_by_oid[str(oid_k)] = int(s_grp["projected_completion_day"].max())
+
     cand_by_oid = {str(c["order_id"]): c for c in negotiation_candidates}
 
     order_status_list: list[dict[str, Any]] = []
@@ -358,7 +451,7 @@ def _build_order_status_list(
         max_ext = int(meta.get("max_extension_days", 3))
         shortfall = int(r.late_or_unfilled_units)
         pen_cost = round(float(r.sla_penalty_cost), 2)
-        proj_day = completion_map.get(oid)
+        proj_day = ship_comp_by_oid.get(oid, fallback_completion_map.get(oid))
 
         if oid in cand_by_oid:
             cand = cand_by_oid[oid]
@@ -396,6 +489,10 @@ def _build_order_status_list(
                 "strict_deadline_lock": is_locked,
                 "is_deadline_negotiable": is_neg,
                 "max_extension_days": max_ext,
+                "partial_allowed": bool(meta.get("partial_allowed", True)),
+                "shipments_total": int(getattr(r, "shipments_total", 1)),
+                "shipments_on_time": int(getattr(r, "shipments_on_time", 1 if shortfall == 0 else 0)),
+                "max_days_late": int(getattr(r, "max_days_late", 0)),
                 "projected_completion_day": proj_day,
                 "projected_completion_date": (
                     _day_to_iso(bundle.planning_start_date, proj_day)
@@ -417,14 +514,30 @@ def _build_order_status_list(
 def get_daily_summary(
     data_dir: str | Path = "data_2",
     current_day: int = 0,
+    *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+    economic_changeover_cost_usd: float | None = None,
+    enforce_full_shipments: bool = True,
 ) -> dict[str, Any]:
     """Return a fast JSON-serializable daily overview for Web App Dashboard / Intake Console."""
-    bundle = _load_bundle_cached(data_dir)
+    bundle = _load_bundle_cached(
+        data_dir,
+        context_path=context_path,
+        orders_path=orders_path,
+        production_path=production_path,
+        materials_path=materials_path,
+        economic_changeover_cost_usd=economic_changeover_cost_usd,
+        enforce_full_shipments=enforce_full_shipments,
+    )
     po_df, active_alerts = apply_observed_material_updates(
         bundle.po_arrivals, bundle.material_plan_updates, current_day=current_day
     )
     orders_df = bundle.orders
     lines_df = bundle.lines
+    ship_df, _ = build_effective_shipments_table(bundle)
 
     payload = {
         "contract_version": CONTRACT_VERSION,
@@ -436,6 +549,7 @@ def get_daily_summary(
         "horizon_days": int(bundle.horizon_days or (int(orders_df["due_day"].max()) + 1)),
         "counts": {
             "orders": int(len(orders_df)),
+            "shipments": int(len(ship_df)),
             "total_order_units": int(orders_df["qty"].sum()),
             "customers": int(orders_df["customer_id"].nunique()),
             "fg_skus": int((bundle.items["type"] == "FG").sum()),
@@ -443,6 +557,9 @@ def get_daily_summary(
             "rm_skus": int((bundle.items["type"] == "RM").sum()),
             "lines": int(len(lines_df)),
             "inbound_pos": int(len(po_df)),
+            "production_plan_rows": (
+                int(len(bundle.production_plan)) if bundle.production_plan is not None else 0
+            ),
             "active_delay_alerts": int(len(active_alerts)),
         },
         "lines": [
@@ -452,6 +569,13 @@ def get_daily_summary(
                 "capacity_per_day": int(r.capacity_per_day),
                 "changeover_min": int(getattr(r, "changeover_min", 40)),
                 "changeover_cost_usd": float(getattr(r, "changeover_cost", DEFAULT_CHANGEOVER_COST_USD)),
+                "direct_labor_changeover_cost_usd": float(
+                    getattr(
+                        r,
+                        "direct_labor_changeover_cost_usd",
+                        getattr(r, "changeover_cost", DEFAULT_CHANGEOVER_COST_USD),
+                    )
+                ),
             }
             for r in lines_df.itertuples(index=False)
         ],
@@ -468,6 +592,12 @@ def run_daily_reschedule(
     weight_overrides: dict[str, float | dict[str, Any]] | None = None,
     deadline_extensions: dict[str, int] | None = None,
     *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+    economic_changeover_cost_usd: float | None = None,
+    enforce_full_shipments: bool = True,
     strict_locks: set[str] | list[str] | dict[str, bool] | None = None,
     selected_option: str = "Option B",
     horizon_days: int | None = None,
@@ -507,7 +637,15 @@ def run_daily_reschedule(
             f"Unknown selected_option='{selected_option}'. Expected one of {list(SCENARIO_PRESETS.keys())}."
         )
 
-    bundle = _load_bundle_cached(data_dir)
+    bundle = _load_bundle_cached(
+        data_dir,
+        context_path=context_path,
+        orders_path=orders_path,
+        production_path=production_path,
+        materials_path=materials_path,
+        economic_changeover_cost_usd=economic_changeover_cost_usd,
+        enforce_full_shipments=enforce_full_shipments,
+    )
     t0 = max(0, int(current_day))
 
     # 1. Apply exogenous daily material_plan_updates observed up to current_day
@@ -516,15 +654,26 @@ def run_daily_reschedule(
     )
     bundle.po_arrivals = po_updated
 
-    # 2. Apply order-level negotiation extensions, strict contractual locks & priority weight overrides
+    # 2. Apply order/shipment negotiation extensions, strict contractual locks & priority weight overrides
     orders_no_ext, _, _, _ = _apply_order_overrides(
         bundle.orders, weight_overrides, None, strict_locks=strict_locks
+    )
+    ships_no_ext, _, _, _ = apply_shipment_overrides(
+        bundle.shipments, weight_overrides, None, strict_locks=strict_locks
     )
     orders_updated, applied_weights, applied_extensions, applied_locks = _apply_order_overrides(
         bundle.orders, weight_overrides, deadline_extensions, strict_locks=strict_locks
     )
+    ships_updated, ship_weights, ship_extensions, ship_locks = apply_shipment_overrides(
+        bundle.shipments, weight_overrides, deadline_extensions, strict_locks=strict_locks
+    )
+    applied_weights.update({k: v for k, v in ship_weights.items() if k not in applied_weights})
+    applied_extensions.update({k: v for k, v in ship_extensions.items() if k not in applied_extensions})
+    applied_locks.update({k: v for k, v in ship_locks.items() if k not in applied_locks})
+
     bundle.orders = orders_updated
-    bundle_strict_no_ext = _clone_bundle_with_orders(bundle, orders_no_ext)
+    bundle.shipments = ships_updated
+    bundle_strict_no_ext = _clone_bundle_with_orders(bundle, orders_no_ext, shipments_df=ships_no_ext)
 
     # 3. Resolve interactive delay overrides (PO-level or material-level)
     resolved_delays = _resolve_delay_overrides(bundle.po_arrivals, delay_overrides, current_day=t0)
@@ -546,6 +695,8 @@ def run_daily_reschedule(
 
     # 4. Determine planning horizon
     max_due = int(bundle.orders["due_day"].max()) if not bundle.orders.empty else 14
+    if bundle.shipments is not None and not bundle.shipments.empty and "etd_day" in bundle.shipments.columns:
+        max_due = max(max_due, int(bundle.shipments["etd_day"].max()))
     H = int(horizon_days) if horizon_days is not None else int(bundle.horizon_days or (max_due + 1))
     H = max(H, max_due + 1)
 
@@ -559,26 +710,23 @@ def run_daily_reschedule(
         ).po_predictions
         default_arrival_mode = "p80"
 
-    # 6. Run fast Legacy SAP Static baseline (raw deadline) + L-quantized EDF warm-start for CP-SAT
+    # 6. Run Original SAP Production Plan baseline + campaign-batched shipment EDF warm-start for CP-SAT
     eff_lot_size = select_auto_lot_size(bundle, lot_size=lot_size, horizon_days=H)
 
-    def _build_warm_start() -> pd.DataFrame:
-        ws_orders = bundle.orders.copy()
-        ws_orders["eff_due_day"] = compute_effective_due_series(ws_orders)
-        # Prioritize achievable orders (eff_due_day >= t0) ahead of already-past-due orders
-        # so past-due orders never steal scarce Day-t0 capacity/materials in the greedy warm-start
-        ws_orders["_past_due"] = (ws_orders["eff_due_day"] < t0).astype(int)
-        ws_orders = (
-            ws_orders.sort_values(
-                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "order_id"],
+    def _build_warm_start(target_bundle: ODMDataBundle) -> pd.DataFrame:
+        ws_ships, _ = build_effective_shipments_table(target_bundle)
+        ws_ships["_past_due"] = (ws_ships["eff_due_day"] < t0).astype(int)
+        ws_ships = (
+            ws_ships.sort_values(
+                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "shipment_id"],
                 ascending=[True, True, False, False, True],
             )
             .drop(columns=["_past_due"])
             .reset_index(drop=True)
         )
         return _run_greedy_two_stage_dispatcher(
-            bundle=bundle,
-            sorted_orders=ws_orders,
+            bundle=target_bundle,
+            sorted_orders=ws_ships,
             scenario_name="EDF Warm-Start",
             short_code="WarmStart",
             po_predictions=po_predictions,
@@ -589,14 +737,16 @@ def run_daily_reschedule(
             use_effective_due=True,
             lot_size=eff_lot_size,
             separate_late_pass=(H > 35),
+            prefer_campaign_batching=True,
         ).schedule_df
 
-    warm_start_df = _build_warm_start()
+    warm_start_df = _build_warm_start(bundle)
+    warm_start_no_ext_df = _build_warm_start(bundle_strict_no_ext) if applied_extensions else warm_start_df
 
     # 7. Solve Option A, Option B, Option C concurrently (CP-SAT releases GIL in C++)
     option_time_cap = min(max(float(max_time_in_seconds), 1.5 if H > 40 else 0.5), 10.0)
-    if H > 40 and option_time_cap < 3.5:
-        option_time_cap = 3.5
+    if H > 40 and option_time_cap < 2.2:
+        option_time_cap = 2.2
 
     def _solve_one(opt_key: str) -> tuple[str, ScheduleResult]:
         base_preset: ScenarioWeights = SCENARIO_PRESETS[opt_key]
@@ -612,6 +762,7 @@ def run_daily_reschedule(
             and selected_option != opt_key
         )
         opt_bundle = bundle_strict_no_ext if use_no_ext else bundle
+        opt_ws = warm_start_no_ext_df if use_no_ext else warm_start_df
         res = solve_cpsat_schedule(
             bundle=opt_bundle,
             po_predictions=po_predictions,
@@ -622,7 +773,7 @@ def run_daily_reschedule(
             disruption_delays=resolved_delays,
             max_time_in_seconds=option_time_cap,
             num_workers=2,
-            warm_start_schedule_df=warm_start_df if not use_no_ext else None,
+            warm_start_schedule_df=opt_ws,
             lot_size=eff_lot_size,
             relative_gap_limit=0.01,
             use_ml_risk_buffer=use_ml_predictor,
@@ -726,7 +877,7 @@ def run_daily_reschedule(
     sel_weights = (
         sel_preset if po_predictions is not None else replace(sel_preset, arrival_mode="planned")
     )
-    cf_time_cap = 2.8 if H > 40 else 0.8
+    cf_time_cap = 1.6 if H > 40 else 0.8
     negotiation_candidates = recommend_deadline_negotiations(
         bundle=bundle,
         base_result=sel_result,
@@ -750,6 +901,10 @@ def run_daily_reschedule(
         applied_locks=applied_locks,
         negotiation_candidates=negotiation_candidates,
         horizon_days=H,
+    )
+    shipment_status_list = _build_shipment_status_list(
+        report=sel_eval,
+        bundle=bundle,
     )
 
     # 11. Trade-off options dictionary & SAP baseline comparison list
@@ -788,6 +943,9 @@ def run_daily_reschedule(
                 "short_code": str(ks["Short_Code"]),
                 "status": str(res_item.status),
                 "overall_otd_pct": float(ks["OTD_Pct"]),
+                "shipment_otd_pct": float(ks.get("Shipment_OTD_Pct", ks["OTD_Pct"])),
+                "on_time_shipments": int(ks.get("On_Time_Shipments", 0)),
+                "total_shipments": int(ks.get("Total_Shipments", 0)),
                 "vip_otd_pct": float(ks["VIP_OTD_Pct"]),
                 "std_otd_pct": float(ks["STD_OTD_Pct"]),
                 "eco_otd_pct": float(ks["ECO_OTD_Pct"]),
@@ -837,11 +995,23 @@ def run_daily_reschedule(
 
     total_wall = round(time.perf_counter() - wall_start, 3)
 
+    has_prod_plan = bundle.production_plan is not None and not bundle.production_plan.empty
+    avg_econ_chg = (
+        round(float(bundle.lines["changeover_cost"].mean()), 2)
+        if not bundle.lines.empty
+        else DEFAULT_CHANGEOVER_COST_USD
+    )
+
     response = {
         "contract_version": CONTRACT_VERSION,
         "metadata": {
             "data_dir": str(data_dir),
             "source_format": bundle.source_format,
+            "baseline_plan_source": (
+                "original_sap_production_plan" if has_prod_plan else "orders_deadline_volume"
+            ),
+            "economic_changeover_cost_usd": avg_econ_chg,
+            "full_shipment_delivery_enforced": bool(enforce_full_shipments),
             "planning_start_date": bundle.planning_start_date,
             "current_day": t0,
             "current_date": _day_to_iso(bundle.planning_start_date, t0),
@@ -864,6 +1034,7 @@ def run_daily_reschedule(
         "schedules": schedules_list,
         "cost_summary": sel_cost,
         "order_status": order_status_list,
+        "shipment_status": shipment_status_list,
         "negotiation_candidates": negotiation_candidates,
         "tradeoff_options": tradeoff_options_dict,
         "sap_baseline_comparison": sap_baseline_comparison,

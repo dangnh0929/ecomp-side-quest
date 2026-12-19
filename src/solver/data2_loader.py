@@ -21,11 +21,15 @@ from typing import Any
 import pandas as pd
 
 
-DATA2_REQUIRED_FILES: tuple[str, ...] = (
-    "input_context.xlsx",
+DATA2_CONTEXT_FILE: str = "input_context.xlsx"
+DATA2_OPERATIONAL_FILES: tuple[str, ...] = (
     "input_orders.xlsx",
     "input_production.xlsx",
     "input_materials.xlsx",
+)
+DATA2_REQUIRED_FILES: tuple[str, ...] = (
+    DATA2_CONTEXT_FILE,
+    *DATA2_OPERATIONAL_FILES,
 )
 
 SEGMENT_MAP: dict[str, str] = {
@@ -51,7 +55,20 @@ PO_STATUS_MAP: dict[str, str] = {
     "de xuat": "proposed",
     "proposed": "proposed",
     "pending": "proposed",
+    "đã nhập kho": "received",
+    "da nhap kho": "received",
+    "received": "received",
+    "completed": "received",
+    "closed": "closed",
+    "đã đóng": "closed",
+    "da dong": "closed",
+    "đã hủy": "cancelled",
+    "da huy": "cancelled",
+    "cancelled": "cancelled",
+    "canceled": "cancelled",
 }
+
+INACTIVE_PO_STATUSES: frozenset[str] = frozenset({"received", "closed", "cancelled"})
 
 DELAY_REASON_MAP: dict[str, str] = {
     "chờ thông quan": "Customs Clearance",
@@ -101,10 +118,84 @@ DEFAULT_CHANGEOVER_MIN: int = 40
 DEFAULT_SUPPORTED_SIZES: str = "43,50,55,65"
 
 
-def is_data2_excel_dir(data_dir: str | Path) -> bool:
-    """Return True if ``data_dir`` contains all 4 official ``data_2`` Excel workbooks."""
+def is_data2_excel_dir(
+    data_dir: str | Path,
+    *,
+    context_path: str | Path | None = None,
+) -> bool:
+    """Return True if ``data_dir`` provides the 4 ``data_2`` workbooks (or 3 operational + context)."""
     base = Path(data_dir)
-    return base.is_dir() and all((base / fname).is_file() for fname in DATA2_REQUIRED_FILES)
+    if not base.is_dir():
+        return False
+    if all((base / fname).is_file() for fname in DATA2_REQUIRED_FILES):
+        return True
+    has_operational = all((base / fname).is_file() for fname in DATA2_OPERATIONAL_FILES)
+    if not has_operational:
+        return False
+    if context_path is not None and Path(context_path).is_file():
+        return True
+    default_ctx = Path("data_2") / DATA2_CONTEXT_FILE
+    return default_ctx.is_file()
+
+
+def resolve_data2_workbook_paths(
+    data_dir: str | Path | None = "data_2",
+    *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+) -> tuple[Path, Path, Path, Path]:
+    """Resolve ``(input_context, input_orders, input_production, input_materials)`` workbook paths.
+
+    Supports either a single directory holding all 4 files OR decoupled stable ``input_context.xlsx``
+    paired with daily/weekly updated operational workbooks.
+    """
+    base = Path(data_dir) if data_dir is not None else Path("data_2")
+
+    if context_path is not None:
+        ctx_p = Path(context_path)
+    elif (base / DATA2_CONTEXT_FILE).is_file():
+        ctx_p = base / DATA2_CONTEXT_FILE
+    else:
+        fallback_ctx = Path("data_2") / DATA2_CONTEXT_FILE
+        ctx_p = fallback_ctx if fallback_ctx.is_file() else (base / DATA2_CONTEXT_FILE)
+
+    ord_p = Path(orders_path) if orders_path is not None else (base / "input_orders.xlsx")
+    prd_p = Path(production_path) if production_path is not None else (base / "input_production.xlsx")
+    mat_p = Path(materials_path) if materials_path is not None else (base / "input_materials.xlsx")
+
+    missing = [
+        f"{label} ('{p}')"
+        for label, p in (
+            ("input_context.xlsx", ctx_p),
+            ("input_orders.xlsx", ord_p),
+            ("input_production.xlsx", prd_p),
+            ("input_materials.xlsx", mat_p),
+        )
+        if not p.is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(f"Missing required data_2 workbook(s): {', '.join(missing)}")
+    return ctx_p, ord_p, prd_p, mat_p
+
+
+def _parse_numeric_cost_param(
+    cost_params: dict[str, str],
+    keys: tuple[str, ...],
+    default: float | None = None,
+) -> float | None:
+    """Parse an exact numeric scalar from ``cost_parameters`` (ignoring descriptive range strings)."""
+    for k in keys:
+        raw = cost_params.get(k)
+        if raw is None:
+            continue
+        cleaned = str(raw).strip().replace(",", "")
+        try:
+            return float(cleaned)
+        except ValueError:
+            continue
+    return default
 
 
 def _norm_text(val: Any) -> str:
@@ -243,19 +334,44 @@ def apply_v2_defaults_to_tables(
     return items_df, bom_df, lines_df, orders_df, po_df
 
 
-def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
-    """Read and normalize all 4 official ``data_2/*.xlsx`` workbooks into canonical DataFrames."""
-    base = Path(data_dir)
-    if not is_data2_excel_dir(base):
-        missing = [f for f in DATA2_REQUIRED_FILES if not (base / f).is_file()]
-        raise FileNotFoundError(
-            f"Directory '{base}' is missing required data_2 workbook(s): {missing}"
-        )
+def load_data2_excel_tables(
+    data_dir: str | Path | None = "data_2",
+    *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+    economic_changeover_cost_usd: float | None = None,
+    enforce_full_shipments: bool = True,
+) -> dict[str, Any]:
+    """Read and normalize all 4 official ``data_2/*.xlsx`` workbooks into canonical DataFrames.
 
-    ctx_path = base / "input_context.xlsx"
-    ord_path = base / "input_orders.xlsx"
-    prd_path = base / "input_production.xlsx"
-    mat_path = base / "input_materials.xlsx"
+    Parameters
+    ----------
+    data_dir:
+        Base directory containing the 4 workbooks (or the 3 daily/weekly operational workbooks).
+    context_path, orders_path, production_path, materials_path:
+        Optional explicit file overrides allowing stable ``input_context.xlsx`` to remain fixed
+        while operational files (``input_orders``, ``input_production``, ``input_materials``)
+        are refreshed daily or weekly.
+    economic_changeover_cost_usd:
+        Configurable economic changeover cost in USD (incorporating downtime/opportunity cost,
+        calibrated around ``~$17,000`` per switch). When ``None``, automatically reads
+        ``economic_changeover_cost_usd`` / ``changeover_cost_usd`` from ``cost_parameters`` if
+        present, uses ``changeover_cost.cost_per_changeover_usd`` if already ``>= $1,000``, or
+        defaults to ``DEFAULT_CHANGEOVER_COST_USD`` (``$17,000.0``). Pass ``0.0`` (or negative)
+        to price switches strictly at direct labor cost only.
+    enforce_full_shipments:
+        When True (official v2.1 rule), sets ``partial_allowed = False`` (``0``) across shipments
+        so OTD and SLA penalties enforce 100% full shipment delivery per ``shipment_id``.
+    """
+    ctx_path, ord_path, prd_path, mat_path = resolve_data2_workbook_paths(
+        data_dir,
+        context_path=context_path,
+        orders_path=orders_path,
+        production_path=production_path,
+        materials_path=materials_path,
+    )
 
     # 1. Config & horizon anchor from input_orders.xlsx -> cau_hinh
     cfg_df = pd.read_excel(ord_path, sheet_name="cau_hinh")
@@ -287,12 +403,36 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 for r in cp_df.itertuples(index=False)
                 if pd.notna(r.parameter)
             }
-    fx_vnd_per_usd = 25700.0
-    if "fx_vnd_per_usd" in cost_params_dict:
-        try:
-            fx_vnd_per_usd = float(cost_params_dict["fx_vnd_per_usd"])
-        except ValueError:
-            pass
+
+    fx_vnd_per_usd = float(
+        _parse_numeric_cost_param(cost_params_dict, ("fx_vnd_per_usd",), 25700.0) or 25700.0
+    )
+    sf_hold_usd_day = float(
+        _parse_numeric_cost_param(cost_params_dict, ("sf_holding_usd_day",), 0.02) or 0.02
+    )
+    fg_hold_usd_day = float(
+        _parse_numeric_cost_param(cost_params_dict, ("fg_holding_usd_day",), 0.05) or 0.05
+    )
+    max_ext_days_cfg = int(
+        round(
+            _parse_numeric_cost_param(
+                cost_params_dict,
+                ("max_extension_days", "default_max_extension_days"),
+                float(DEFAULT_MAX_EXTENSION_DAYS),
+            )
+            or DEFAULT_MAX_EXTENSION_DAYS
+        )
+    )
+    p_weights_cfg: dict[int, int] = {
+        1: int(round(_parse_numeric_cost_param(cost_params_dict, ("priority_weight_class_1",), float(PRIORITY_CLASS_TO_WEIGHT[1])) or PRIORITY_CLASS_TO_WEIGHT[1])),
+        2: int(round(_parse_numeric_cost_param(cost_params_dict, ("priority_weight_class_2",), float(PRIORITY_CLASS_TO_WEIGHT[2])) or PRIORITY_CLASS_TO_WEIGHT[2])),
+        3: int(round(_parse_numeric_cost_param(cost_params_dict, ("priority_weight_class_3",), float(PRIORITY_CLASS_TO_WEIGHT[3])) or PRIORITY_CLASS_TO_WEIGHT[3])),
+    }
+    cfg_econ_chg_usd = _parse_numeric_cost_param(
+        cost_params_dict,
+        ("economic_changeover_cost_usd", "changeover_cost_usd", "economic_switch_cost_usd"),
+        None,
+    )
 
     # Normalize customers
     customers_df = customers_raw.copy()
@@ -362,7 +502,7 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "on_hand": stock_lookup.get(iid, 0),
                 "yield_pct": int(r.yield_pct),
                 "transfer_lag": int(r.transfer_lag_days),
-                "unit_holding_cost": 0.02,
+                "unit_holding_cost": float(getattr(r, "holding_usd_day", sf_hold_usd_day)),
                 "sec_per_unit": int(r.sec_per_unit),
                 "size_inch": extract_size_inch(iid),
                 "unit_cost_usd": 0.0,
@@ -380,7 +520,7 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "on_hand": stock_lookup.get(iid, 0),
                 "yield_pct": int(r.yield_pct),
                 "transfer_lag": int(r.transfer_lag_days),
-                "unit_holding_cost": 0.05,
+                "unit_holding_cost": float(getattr(r, "holding_usd_day", fg_hold_usd_day)),
                 "sec_per_unit": int(r.sec_per_unit),
                 "size_inch": extract_size_inch(iid),
                 "unit_cost_usd": 0.0,
@@ -422,12 +562,26 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
         fixed_vnd = float(getattr(r, "fixed_cost_day_vnd", 0.0))
         daily_op_usd = round(fixed_vnd / fx_vnd_per_usd, 2) if fx_vnd_per_usd > 0 else 0.0
 
-        # Compute changeover USD fallback from labor rate * headcount if sheet missing
+        # Direct labor changeover cost from changeover_cost sheet (or labor_rate * headcount fallback)
         labor_vnd = float(getattr(r, "labor_vnd_per_hour", 40400.0))
         hc = int(getattr(r, "headcount", 20))
         calc_chg_vnd = (chg_min / 60.0) * labor_vnd * hc
         chg_vnd = chg_vnd_map.get(lid, calc_chg_vnd)
-        chg_usd = chg_usd_map.get(lid, round(chg_vnd / fx_vnd_per_usd, 2))
+        direct_labor_chg_usd = chg_usd_map.get(lid, round(chg_vnd / fx_vnd_per_usd, 2))
+
+        # Resolve configurable economic changeover cost (~$17,000 per switch)
+        if economic_changeover_cost_usd is not None:
+            eff_chg_usd = (
+                float(economic_changeover_cost_usd)
+                if float(economic_changeover_cost_usd) > 0.0
+                else direct_labor_chg_usd
+            )
+        elif cfg_econ_chg_usd is not None and cfg_econ_chg_usd > 0.0:
+            eff_chg_usd = float(cfg_econ_chg_usd)
+        elif direct_labor_chg_usd >= 1000.0:
+            eff_chg_usd = direct_labor_chg_usd
+        else:
+            eff_chg_usd = DEFAULT_CHANGEOVER_COST_USD
 
         line_rows.append(
             {
@@ -436,8 +590,9 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "capacity_per_day": cap_units,
                 "changeover_loss_units": chg_loss_units,
                 "daily_operating_cost": daily_op_usd,
-                "changeover_cost": round(chg_usd, 2),
-                "cost_per_changeover_usd": round(chg_usd, 2),
+                "changeover_cost": round(eff_chg_usd, 2),
+                "cost_per_changeover_usd": round(eff_chg_usd, 2),
+                "direct_labor_changeover_cost_usd": round(direct_labor_chg_usd, 2),
                 "cost_per_changeover_vnd": round(chg_vnd, 2),
                 "changeover_min": chg_min,
                 "shifts": int(getattr(r, "shifts", 1)),
@@ -449,7 +604,7 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
         )
     lines_df = pd.DataFrame(line_rows)
 
-    # 7. Orders & Shipments
+    # 7. Orders & Shipments (with v2.1 partial_allowed=0 full-shipment OTD per shipment_id)
     orders_raw = pd.read_excel(ord_path, sheet_name="orders")
     shipments_raw = pd.read_excel(ord_path, sheet_name="shipments")
 
@@ -461,7 +616,7 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
         fg_id = str(r.fg_id).strip()
         p_cls = int(getattr(r, "priority_class", 2))
         tier = PRIORITY_CLASS_TO_TIER.get(p_cls, "STD")
-        p_weight = PRIORITY_CLASS_TO_WEIGHT.get(p_cls, 5)
+        p_weight = p_weights_cfg.get(p_cls, PRIORITY_CLASS_TO_WEIGHT.get(p_cls, 5))
 
         order_ts = parse_excel_date(r.order_day)
         etd_ts = parse_excel_date(r.etd_day)
@@ -478,9 +633,11 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
             pen_usd = float(c_row["penalty_usd_unit_day"])
             min_svc = float(c_row["min_service"])
             seg = str(c_row["segment"])
-            partial = bool(c_row["partial_allowed"])
+            cust_partial = bool(c_row["partial_allowed"])
         else:
-            test_days, customs_days, pen_usd, min_svc, seg, partial = 0, 0, 2.0, 0.9, "MEDIUM", True
+            test_days, customs_days, pen_usd, min_svc, seg, cust_partial = 0, 0, 2.0, 0.9, "MEDIUM", True
+
+        eff_partial = False if enforce_full_shipments else cust_partial
 
         order_rows.append(
             {
@@ -492,6 +649,7 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "due_day": etd_day_idx,
                 "priority_weight": p_weight,
                 "late_penalty_per_unit": pen_usd,
+                "penalty_usd_unit_day": pen_usd,
                 "min_fill_rate": min_svc,
                 "order_date": order_ts.strftime("%Y-%m-%d"),
                 "order_day": order_day_idx,
@@ -500,24 +658,100 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "testing_lead_days": test_days,
                 "customs_lead_days": customs_days,
                 "is_deadline_negotiable": True,
-                "max_extension_days": DEFAULT_MAX_EXTENSION_DAYS,
+                "max_extension_days": max_ext_days_cfg,
                 "priority_class": p_cls,
                 "customer_segment": seg,
-                "partial_allowed": partial,
+                "customer_partial_allowed": cust_partial,
+                "partial_allowed": eff_partial,
             }
         )
     orders_df = pd.DataFrame(order_rows).sort_values("order_id").reset_index(drop=True)
 
-    shipments_df = shipments_raw.copy()
-    shipments_df["shipment_id"] = shipments_df["shipment_id"].astype(str).str.strip()
-    shipments_df["order_id"] = shipments_df["order_id"].astype(str).str.strip()
-    shipments_df["customer_id"] = shipments_df["customer_id"].astype(str).str.strip()
-    shipments_df["fg_id"] = shipments_df["fg_id"].astype(str).str.strip()
-    shipments_df["ship_qty"] = shipments_df["ship_qty"].astype(int)
-    shipments_df["etd_day_idx"] = date_series_to_day_index(shipments_df["etd_day"], start_ts)
-    shipments_df["ready_by_day_idx"] = date_series_to_day_index(
-        shipments_df["ready_by_day"], start_ts
-    )
+    ord_lookup = orders_df.set_index("order_id")
+    shipment_rows: list[dict[str, Any]] = []
+    for r_sh in shipments_raw.itertuples(index=False):
+        sid = str(r_sh.shipment_id).strip()
+        oid = str(r_sh.order_id).strip()
+        cid = str(r_sh.customer_id).strip()
+        fg_id = str(r_sh.fg_id).strip()
+        s_qty = int(r_sh.ship_qty)
+        s_etd_ts = parse_excel_date(r_sh.etd_day)
+        s_rdy_ts = parse_excel_date(r_sh.ready_by_day)
+        s_etd_idx = int((s_etd_ts - start_ts).days)
+        s_rdy_idx = int((s_rdy_ts - start_ts).days)
+
+        if oid in ord_lookup.index:
+            o_meta = ord_lookup.loc[oid]
+            tier = str(o_meta["customer_tier"])
+            seg = str(o_meta["customer_segment"])
+            p_cls = int(o_meta["priority_class"])
+            p_weight = int(o_meta["priority_weight"])
+            pen_usd = float(o_meta["penalty_usd_unit_day"])
+            min_svc = float(o_meta["min_fill_rate"])
+            test_days = int(o_meta["testing_lead_days"])
+            customs_days = int(o_meta["customs_lead_days"])
+            ord_day_idx = int(o_meta["order_day"])
+            cust_partial = bool(o_meta["customer_partial_allowed"])
+            is_neg = bool(o_meta["is_deadline_negotiable"])
+            max_ext = int(o_meta["max_extension_days"])
+        else:
+            if cid in cust_idx.index:
+                c_row = cust_idx.loc[cid]
+                test_days = int(c_row["pre_ship_test_days"])
+                customs_days = int(c_row["customs_days"])
+                pen_usd = float(c_row["penalty_usd_unit_day"])
+                min_svc = float(c_row["min_service"])
+                seg = str(c_row["segment"])
+                cust_partial = bool(c_row["partial_allowed"])
+            else:
+                test_days, customs_days, pen_usd, min_svc, seg, cust_partial = 0, 0, 2.0, 0.9, "MEDIUM", True
+            p_cls = 2
+            tier = "STD"
+            p_weight = p_weights_cfg.get(2, 5)
+            ord_day_idx = 0
+            is_neg = True
+            max_ext = max_ext_days_cfg
+
+        eff_partial = False if enforce_full_shipments else cust_partial
+        shipment_rows.append(
+            {
+                "shipment_id": sid,
+                "order_id": oid,
+                "customer_id": cid,
+                "customer_tier": tier,
+                "customer_segment": seg,
+                "fg_id": fg_id,
+                "ship_qty": s_qty,
+                "qty": s_qty,
+                "order_day": ord_day_idx,
+                "due_day": s_etd_idx,
+                "etd_day": s_etd_idx,
+                "ready_by_day": s_rdy_idx,
+                "etd_day_idx": s_etd_idx,
+                "ready_by_day_idx": s_rdy_idx,
+                "etd_date": s_etd_ts.strftime("%Y-%m-%d"),
+                "ready_by_date": s_rdy_ts.strftime("%Y-%m-%d"),
+                "testing_lead_days": test_days,
+                "customs_lead_days": customs_days,
+                "priority_class": p_cls,
+                "priority_weight": p_weight,
+                "late_penalty_per_unit": pen_usd,
+                "penalty_usd_unit_day": pen_usd,
+                "min_fill_rate": min_svc,
+                "customer_partial_allowed": cust_partial,
+                "partial_allowed": eff_partial,
+                "is_deadline_negotiable": is_neg,
+                "max_extension_days": max_ext,
+                "weight_multiplier": 1.0,
+                "strict_deadline_lock": False,
+                "extension_days": 0,
+            }
+        )
+    shipments_df = pd.DataFrame(shipment_rows)
+    if not shipments_df.empty:
+        shipments_df = shipments_df.sort_values(
+            ["ready_by_day", "etd_day", "shipment_id"]
+        ).reset_index(drop=True)
 
     # 8. Material plan & daily exogenous ETA updates
     mp_raw = pd.read_excel(mat_path, sheet_name="material_plan")
@@ -554,6 +788,14 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
         ord_idx = int((ord_ts - start_ts).days) if pd.notna(ord_ts) else arr_idx
         app_idx = int((app_ts - start_ts).days) if pd.notna(app_ts) else ord_idx
         status_raw = _norm_text(getattr(r, "status", "approved"))
+        norm_status = normalize_po_status(status_raw)
+        if norm_status in INACTIVE_PO_STATUSES:
+            # Skip already-received/closed/cancelled POs so rolling operational snapshots never double-count stock_rm
+            continue
+
+        snap_val = getattr(r, "snapshot_date", pd.NaT)
+        snap_ts = parse_excel_date(snap_val) if pd.notna(snap_val) else start_ts
+        snap_idx = int((snap_ts - start_ts).days) if pd.notna(snap_ts) else 0
 
         po_rows.append(
             {
@@ -567,7 +809,8 @@ def load_data2_excel_tables(data_dir: str | Path) -> dict[str, Any]:
                 "port_congestion_idx": 0.4,
                 "order_day": ord_idx,
                 "approval_day": app_idx,
-                "status": normalize_po_status(status_raw),
+                "snapshot_day": snap_idx,
+                "status": norm_status,
                 "status_raw": status_raw,
                 "reported_delay_days": 0,
                 "delay_reason": "None",

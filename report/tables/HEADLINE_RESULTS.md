@@ -7,11 +7,11 @@
 
 | Benchmark Suite | `Option B` OTD% | `SAP Static` Cost (USD) | `Option B` Cost (USD) | **Saved vs. SAP (USD)** | **Cost Reduction (%)** | Solver Runtime |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Story A — Client A 65" Delay Swap | 100.00% | \$44,449.30 | \$21,100.85 | **\$23,348.45** | **+52.53%** | 0.54s |
-| Story B — Urgent Client C Penalty | 100.00% | \$60,377.44 | \$36,721.79 | **\$23,655.65** | **+39.18%** | 0.94s |
-| Story C — Multi-Material Shared-BOM Shock | 55.56% | \$140,958.33 | \$31,910.83 | **\$109,047.50** | **+77.36%** | 1.16s |
-| Official `data_2` (84-Day, 56,355 TVs) | 90.91% | \$121,528.77 | \$92,792.67 | **\$28,736.10** | **+23.65%** | 6.32s |
-| **30-Day Rolling Simulation (`110,000` TVs/mo)** | **97.58%** | \$825,984.82 | \$344,548.88 | **\$481,435.94** | **+58.29%** | mean 2.04s (p95 2.43s) |
+| Story A — Client A 65" Delay Swap | 100.00% | \$44,449.30 | \$20,889.70 | **\$23,559.60** | **+53.00%** | 0.66s |
+| Story B — Urgent Client C Penalty | 100.00% | \$60,377.44 | \$36,721.79 | **\$23,655.65** | **+39.18%** | 0.98s |
+| Story C — Multi-Material Shared-BOM Shock | 55.56% | \$140,958.33 | \$31,849.46 | **\$109,108.87** | **+77.41%** | 1.32s |
+| Official `data_2` (84-Day, 56,355 TVs) | 89.97% | \$3,958,290.30 | \$2,329,749.98 | **\$1,628,540.32** | **+41.14%** | 8.37s |
+| **30-Day Rolling Simulation (`110,000` TVs/mo)** | **96.57%** | \$825,984.82 | \$114,943.19 | **\$711,041.63** | **+86.08%** | mean 2.50s (p95 3.37s) |
 
 ## 2. Negotiation Sensitivity Proof (`65"↔55"` `\$17,000` Switch Cost)
 - **Client Refusal (`strict_lock=True`, 5x weight, +0d):** Total Cost `\$34,440.00` (`2` line switches).
@@ -19,7 +19,7 @@
 - **Proven Net Cost Savings:** **`\$16,980.00`** saved vs. client refusal (avoiding 1 × `\$17,000` switch) and **`\$4,990.00`** saved vs. unnegotiated baseline.
 
 ## 3. Enterprise Speedup vs. Manual SAP/Excel Rescheduling
-- **110,000 TVs/month (`lot_size=100`):** Solves in **`3.99s`** vs. `3.5–4.0 hours` manual ERP/Excel rework (**`3,160x` speedup**).
+- **110,000 TVs/month (`lot_size=100`):** Solves in **`4.05s`** vs. `3.5–4.0 hours` manual ERP/Excel rework (**`3,113x` speedup**).
 
 ## 4. Frozen CSV Artifacts
 - `report/tables/benchmark_demo_stories.csv`

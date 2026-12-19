@@ -54,17 +54,38 @@ class ODMDataBundle:
     cost_parameters: dict[str, str] = field(default_factory=dict)
 
 
-def load_odm_bundle(data_dir: str | Path = "data/odm_tv_v1") -> ODMDataBundle:
+def load_odm_bundle(
+    data_dir: str | Path = "data/odm_tv_v1",
+    *,
+    context_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    production_path: str | Path | None = None,
+    materials_path: str | Path | None = None,
+    economic_changeover_cost_usd: float | None = None,
+    enforce_full_shipments: bool = True,
+) -> ODMDataBundle:
     """Load ODM TV planning data from either ``data_2/*.xlsx`` or canonical CSV files.
 
-    Automatically detects the 4-workbook ``data_2/`` Excel layout or falls back to the
+    Automatically detects the 4-workbook ``data_2/`` Excel layout (including split stable
+    ``input_context.xlsx`` + 3 daily/weekly operational workbooks) or falls back to the
     CSV layout (``items.csv``, ``bom.csv``, ``lines.csv``, ``orders.csv``, ``po_arrivals.csv``,
     and optional ``supplier_history.csv``), injecting safe v2.0 default columns whenever any
     v2.0 field is not yet present.
     """
     base = Path(data_dir)
-    if is_data2_excel_dir(base):
-        payload = load_data2_excel_tables(base)
+    has_explicit_xlsx = any(
+        p is not None for p in (context_path, orders_path, production_path, materials_path)
+    )
+    if has_explicit_xlsx or is_data2_excel_dir(base, context_path=context_path):
+        payload = load_data2_excel_tables(
+            base,
+            context_path=context_path,
+            orders_path=orders_path,
+            production_path=production_path,
+            materials_path=materials_path,
+            economic_changeover_cost_usd=economic_changeover_cost_usd,
+            enforce_full_shipments=enforce_full_shipments,
+        )
         return ODMDataBundle(**payload)
 
     items_raw = pd.read_csv(base / "items.csv")
@@ -98,6 +119,8 @@ def load_odm_bundle(data_dir: str | Path = "data/odm_tv_v1") -> ODMDataBundle:
     items_df, bom_df, lines_df, orders_df, po_df = apply_v2_defaults_to_tables(
         items_raw, bom_raw, lines_raw, orders_raw, po_raw
     )
+    if economic_changeover_cost_usd is not None and float(economic_changeover_cost_usd) > 0.0:
+        lines_df["changeover_cost"] = round(float(economic_changeover_cost_usd), 2)
     return ODMDataBundle(
         items=items_df,
         bom=bom_df,
@@ -210,6 +233,8 @@ class ScheduleResult:
     capacity_mode: str = "unit"
     order_ot_alloc: dict[str, int] = field(default_factory=dict)
     order_fill_alloc: dict[str, int] = field(default_factory=dict)
+    shipment_ot_alloc: dict[str, int] = field(default_factory=dict)
+    shipment_fill_alloc: dict[str, int] = field(default_factory=dict)
 
 
 def compute_effective_due_series(orders_df: pd.DataFrame) -> pd.Series:
@@ -230,6 +255,155 @@ def compute_effective_due_series(orders_df: pd.DataFrame) -> pd.Series:
         else pd.Series(0, index=orders_df.index, dtype=int)
     )
     return (raw_due - test_days - customs_days).clip(lower=0).astype(int)
+
+
+def build_effective_shipments_table(bundle: ODMDataBundle) -> tuple[pd.DataFrame, bool]:
+    """Return a canonical per-``shipment_id`` DataFrame synchronized with order overrides.
+
+    When ``bundle.shipments`` is populated (official ``data_2`` 4-workbook layout or v2.1
+    shipment datasets), synchronizes parent order overrides (``extension_days``,
+    ``weight_multiplier``, ``strict_deadline_lock``, ``partial_allowed``) onto child shipments
+    without double-applying shipment-specific extensions, and returns ``(ship_df, True)``.
+
+    When ``bundle.shipments`` is absent (legacy v0.1/v2.0 CSV datasets), synthesizes a 1-to-1
+    shipment view from ``bundle.orders`` and returns ``(ship_df, False)``.
+    """
+    orders_df = bundle.orders
+    if bundle.shipments is not None and not bundle.shipments.empty:
+        sh = bundle.shipments.copy()
+        sh["shipment_id"] = sh["shipment_id"].astype(str).str.strip()
+        sh["order_id"] = sh["order_id"].astype(str).str.strip()
+        sh["ship_qty"] = sh["ship_qty"].astype(int)
+        sh["qty"] = sh["ship_qty"]
+
+        if "etd_day" not in sh.columns and "etd_day_idx" in sh.columns:
+            sh["etd_day"] = sh["etd_day_idx"].astype(int)
+        if "due_day" not in sh.columns:
+            sh["due_day"] = sh["etd_day"].astype(int)
+        if "ready_by_day" not in sh.columns and "ready_by_day_idx" in sh.columns:
+            sh["ready_by_day"] = sh["ready_by_day_idx"].astype(int)
+
+        if "extension_days" not in sh.columns:
+            sh["extension_days"] = 0
+        if "weight_multiplier" not in sh.columns:
+            sh["weight_multiplier"] = 1.0
+        if "strict_deadline_lock" not in sh.columns:
+            sh["strict_deadline_lock"] = False
+
+        if not orders_df.empty:
+            ord_meta = orders_df.set_index("order_id")
+            oids_s = sh["order_id"]
+
+            for col, fallback in (
+                ("customer_tier", "STD"),
+                ("customer_segment", "MEDIUM"),
+                ("testing_lead_days", 0),
+                ("customs_lead_days", 0),
+                ("priority_weight", 5),
+                ("late_penalty_per_unit", 2.0),
+                ("min_fill_rate", 0.9),
+                ("is_deadline_negotiable", True),
+                ("max_extension_days", 3),
+            ):
+                mapped = oids_s.map(ord_meta[col]) if col in ord_meta.columns else pd.Series(fallback, index=sh.index)
+                if col not in sh.columns:
+                    sh[col] = mapped.fillna(fallback)
+                else:
+                    sh[col] = sh[col].where(sh[col].notna(), mapped.fillna(fallback))
+
+            if "penalty_usd_unit_day" in ord_meta.columns:
+                mapped_pen = oids_s.map(ord_meta["penalty_usd_unit_day"])
+                if "penalty_usd_unit_day" not in sh.columns:
+                    sh["penalty_usd_unit_day"] = mapped_pen
+                else:
+                    sh["penalty_usd_unit_day"] = sh["penalty_usd_unit_day"].where(
+                        sh["penalty_usd_unit_day"].notna(), mapped_pen
+                    )
+
+            # Propagate order-level negotiation overrides onto child shipments without double-applying
+            if "extension_days" in ord_meta.columns:
+                ord_ext_s = oids_s.map(ord_meta["extension_days"]).fillna(0).astype(int)
+                ship_ext_s = sh["extension_days"].fillna(0).astype(int)
+                apply_mask = (ship_ext_s == 0) & (ord_ext_s != 0)
+                if apply_mask.any():
+                    delta_s = ord_ext_s.where(apply_mask, 0)
+                    sh["etd_day"] = (sh["etd_day"].astype(int) + delta_s).clip(lower=0)
+                    sh["due_day"] = (sh["due_day"].astype(int) + delta_s).clip(lower=0)
+                    if "ready_by_day" in sh.columns:
+                        sh["ready_by_day"] = (sh["ready_by_day"].astype(int) + delta_s).clip(lower=0)
+                    sh["extension_days"] = ship_ext_s.where(~apply_mask, ord_ext_s)
+
+            if "weight_multiplier" in ord_meta.columns:
+                ord_wm_s = oids_s.map(ord_meta["weight_multiplier"]).fillna(1.0).astype(float)
+                ship_wm_s = sh["weight_multiplier"].fillna(1.0).astype(float)
+                wm_mask = (ship_wm_s == 1.0) & (ord_wm_s != 1.0)
+                if wm_mask.any():
+                    sh["weight_multiplier"] = ship_wm_s.where(~wm_mask, ord_wm_s)
+                    if "priority_weight" in ord_meta.columns:
+                        ord_pw_s = oids_s.map(ord_meta["priority_weight"]).fillna(5).astype(int)
+                        sh["priority_weight"] = sh["priority_weight"].astype(int).where(~wm_mask, ord_pw_s)
+
+            if "strict_deadline_lock" in ord_meta.columns:
+                ord_lk_s = oids_s.map(ord_meta["strict_deadline_lock"]).fillna(False).astype(bool)
+                if ord_lk_s.any():
+                    sh["strict_deadline_lock"] = sh["strict_deadline_lock"].astype(bool) | ord_lk_s
+                    sh["is_deadline_negotiable"] = sh["is_deadline_negotiable"].astype(bool) & (~ord_lk_s)
+
+            if "partial_allowed" not in sh.columns:
+                if "partial_allowed" in ord_meta.columns:
+                    sh["partial_allowed"] = oids_s.map(ord_meta["partial_allowed"]).fillna(False).astype(bool)
+                else:
+                    sh["partial_allowed"] = False
+
+        if "partial_allowed" not in sh.columns:
+            sh["partial_allowed"] = False
+        else:
+            sh["partial_allowed"] = sh["partial_allowed"].astype(bool)
+
+        if "ready_by_day" in sh.columns:
+            sh["eff_due_day"] = sh["ready_by_day"].astype(int).clip(lower=0)
+        else:
+            sh["eff_due_day"] = compute_effective_due_series(sh)
+        return sh.reset_index(drop=True), True
+
+    # Synthesize 1-to-1 shipment table from orders_df for backward-compatible CSV datasets
+    sh_rows: list[dict[str, Any]] = []
+    eff_series = compute_effective_due_series(orders_df) if not orders_df.empty else pd.Series(dtype=int)
+    for idx_o, r_o in orders_df.iterrows():
+        oid = str(r_o["order_id"])
+        raw_due = int(r_o["etd_day"]) if "etd_day" in orders_df.columns else int(r_o["due_day"])
+        eff_d = int(eff_series.loc[idx_o])
+        qty_o = int(r_o["qty"])
+        row_dict: dict[str, Any] = {
+            "shipment_id": oid,
+            "order_id": oid,
+            "customer_id": str(r_o["customer_id"]),
+            "customer_tier": str(r_o.get("customer_tier", "STD")),
+            "customer_segment": str(r_o.get("customer_segment", "MEDIUM")),
+            "fg_id": str(r_o["fg_id"]),
+            "ship_qty": qty_o,
+            "qty": qty_o,
+            "due_day": raw_due,
+            "etd_day": raw_due,
+            "ready_by_day": eff_d,
+            "eff_due_day": eff_d,
+            "testing_lead_days": int(r_o.get("testing_lead_days", 0)),
+            "customs_lead_days": int(r_o.get("customs_lead_days", 0)),
+            "priority_weight": int(r_o.get("priority_weight", 5)),
+            "late_penalty_per_unit": float(r_o.get("late_penalty_per_unit", 2.0)),
+            "min_fill_rate": float(r_o.get("min_fill_rate", 0.9)),
+            "partial_allowed": bool(r_o.get("partial_allowed", True)),
+            "is_deadline_negotiable": bool(r_o.get("is_deadline_negotiable", True)),
+            "max_extension_days": int(r_o.get("max_extension_days", 3)),
+            "weight_multiplier": float(r_o.get("weight_multiplier", 1.0)),
+            "strict_deadline_lock": bool(r_o.get("strict_deadline_lock", False)),
+            "extension_days": int(r_o.get("extension_days", 0)),
+        }
+        if "penalty_usd_unit_day" in orders_df.columns and pd.notna(r_o.get("penalty_usd_unit_day")):
+            row_dict["penalty_usd_unit_day"] = float(r_o["penalty_usd_unit_day"])
+        sh_rows.append(row_dict)
+
+    return pd.DataFrame(sh_rows), False
 
 
 def build_time_capacity_lookup(
@@ -537,11 +711,16 @@ def solve_cpsat_schedule(
     raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
 
     orders_df["eff_due_day"] = compute_effective_due_series(orders_df)
-    max_order_day = (
-        max(int(orders_df["due_day"].max()), int(orders_df["eff_due_day"].max()))
-        if not orders_df.empty
-        else 13
-    )
+    ship_df, _ = build_effective_shipments_table(bundle)
+    max_order_day = 13
+    if not orders_df.empty:
+        max_order_day = max(int(orders_df["due_day"].max()), int(orders_df["eff_due_day"].max()))
+    if not ship_df.empty:
+        max_order_day = max(
+            max_order_day,
+            int(ship_df["etd_day"].max()),
+            int(ship_df["eff_due_day"].max()),
+        )
     H = int(horizon_days) if horizon_days is not None else max_order_day + 1
     H = max(H, max_order_day + 1)
     days = range(H)
@@ -779,54 +958,87 @@ def solve_cpsat_schedule(
             else:
                 model.Add(cum_consumed <= sup)
 
-    # (C5) EDF cumulative order fulfillment against effective_assembly_due_day (7-day QC + customs buffer)
-    ot: dict[str, cp_model.IntVar] = {}
-    fill: dict[str, cp_model.IntVar] = {}
-    for r in orders_df.itertuples(index=False):
-        oid = str(r.order_id)
-        qty_o = int(r.qty)
-        ot[oid] = model.NewIntVar(0, qty_o, f"ot_{oid}")
-        fill[oid] = model.NewIntVar(0, qty_o, f"fill_{oid}")
-        model.Add(ot[oid] <= fill[oid])
+    # (C5) EDF cumulative shipment fulfillment per shipment_id (with binary all-or-nothing when partial_allowed == 0)
+    ot_ship_expr: dict[str, cp_model.LinearExpr | cp_model.IntVar] = {}
+    fill_ship_expr: dict[str, cp_model.LinearExpr | cp_model.IntVar] = {}
+    z_ot_ship: dict[str, cp_model.IntVar] = {}
+    z_fl_ship: dict[str, cp_model.IntVar] = {}
+    ot_ship_var: dict[str, cp_model.IntVar] = {}
+    fill_ship_var: dict[str, cp_model.IntVar] = {}
+    ship_qty_map: dict[str, int] = {}
+    ship_order_map: dict[str, str] = {}
+
+    for r_sh in ship_df.itertuples(index=False):
+        sid = str(r_sh.shipment_id)
+        oid = str(r_sh.order_id)
+        qty_s = int(r_sh.ship_qty)
+        is_partial = bool(getattr(r_sh, "partial_allowed", True))
+        ship_qty_map[sid] = qty_s
+        ship_order_map[sid] = oid
+
+        if not is_partial:
+            # Strict full-shipment rule (partial_allowed = 0): ot_s in {0, ship_qty}
+            z_ot = model.NewBoolVar(f"z_ot_{sid}")
+            z_fl = model.NewBoolVar(f"z_fl_{sid}")
+            model.Add(z_ot <= z_fl)
+            z_ot_ship[sid] = z_ot
+            z_fl_ship[sid] = z_fl
+            ot_ship_expr[sid] = qty_s * z_ot
+            fill_ship_expr[sid] = qty_s * z_fl
+        else:
+            ot_v = model.NewIntVar(0, qty_s, f"ot_{sid}")
+            fl_v = model.NewIntVar(0, qty_s, f"fill_{sid}")
+            model.Add(ot_v <= fl_v)
+            ot_ship_var[sid] = ot_v
+            fill_ship_var[sid] = fl_v
+            ot_ship_expr[sid] = ot_v
+            fill_ship_expr[sid] = fl_v
 
     for f in fg_items:
-        f_orders = orders_df[orders_df["fg_id"] == f]
-        if f_orders.empty:
+        f_ships = ship_df[ship_df["fg_id"] == f]
+        if f_ships.empty:
             for d in days:
                 ds_f = daily_starts_lots(f, d)
                 if not isinstance(ds_f, int):
                     model.Add(ds_f == 0)
             continue
 
-        for eff_cut in sorted(f_orders["eff_due_day"].astype(int).unique()):
-            eligible_oids = [
-                str(oid) for oid in f_orders[f_orders["eff_due_day"] <= eff_cut]["order_id"]
+        for eff_cut in sorted(f_ships["eff_due_day"].astype(int).unique()):
+            eligible_sids = [
+                str(sid) for sid in f_ships[f_ships["eff_due_day"] <= eff_cut]["shipment_id"]
             ]
             model.Add(
-                sum(ot[oid] for oid in eligible_oids) <= oh.get(f, 0) + cum_good_units(f, eff_cut)
+                sum(ot_ship_expr[sid] for sid in eligible_sids)
+                <= oh.get(f, 0) + cum_good_units(f, eff_cut)
             )
 
-        all_f_oids = [str(oid) for oid in f_orders["order_id"]]
-        total_f_demand = int(f_orders["qty"].sum())
-        model.Add(sum(fill[oid] for oid in all_f_oids) <= oh.get(f, 0) + cum_good_units(f, H - 1))
-        # Cap total FG completions at total demand + 1 lot rounding margin
+        all_f_sids = [str(sid) for sid in f_ships["shipment_id"]]
+        total_f_demand = int(f_ships["ship_qty"].sum())
         model.Add(
-            oh.get(f, 0) + cum_good_units(f, H - 1) <= max(oh.get(f, 0), total_f_demand + L + 5)
+            sum(fill_ship_expr[sid] for sid in all_f_sids)
+            <= oh.get(f, 0) + cum_good_units(f, H - 1)
+        )
+        # Cap total FG completions with generous lot-rounding margin so multi-shipment warm-starts are always accepted
+        lot_margin = max(L * max(4, len(f_ships) * 2), 200)
+        model.Add(
+            oh.get(f, 0) + cum_good_units(f, H - 1) <= max(oh.get(f, 0), total_f_demand + lot_margin)
         )
 
-    # (C6) Soft ODM epsilon-fairness per customer tier (non-negative slack guarantees feasibility)
+    # (C6) Soft ODM epsilon-fairness per customer tier across shipment_id (non-negative slack guarantees feasibility)
     s_tier: dict[str, cp_model.IntVar] = {}
-    for tier, grp in orders_df.groupby("customer_tier"):
-        tier_str = str(tier)
-        alpha_c = float(grp["min_fill_rate"].iloc[0])
-        tier_demand = int(grp["qty"].sum())
-        min_required_units = int(math.ceil(alpha_c * tier_demand))
-        s_tier[tier_str] = model.NewIntVar(0, min_required_units, f"slack_fair_{tier_str}")
-        tier_oids = [str(oid) for oid in grp["order_id"]]
-        model.Add(sum(ot[oid] for oid in tier_oids) + s_tier[tier_str] >= min_required_units)
+    if not ship_df.empty:
+        for tier, grp in ship_df.groupby("customer_tier"):
+            tier_str = str(tier)
+            alpha_c = float(grp["min_fill_rate"].iloc[0])
+            tier_demand = int(grp["ship_qty"].sum())
+            min_required_units = int(math.ceil(alpha_c * tier_demand))
+            s_tier[tier_str] = model.NewIntVar(0, min_required_units, f"slack_fair_{tier_str}")
+            tier_sids = [str(sid) for sid in grp["shipment_id"]]
+            model.Add(sum(ot_ship_expr[sid] for sid in tier_sids) + s_tier[tier_str] >= min_required_units)
 
     # (C7) Schedule Stability (anti-nervousness) penalty over active window [t0, H - 1]
     delta_terms: list[cp_model.LinearExpr] = []
+    dev_vars: dict[tuple[str, str, int], tuple[cp_model.IntVar, int]] = {}
     if base_lookup:
         for (i, l, d), x_var in x_lot.items():
             if d >= t0:
@@ -834,6 +1046,7 @@ def solve_cpsat_schedule(
                 dev = model.NewIntVar(0, max_lots_ub[i, l, d], f"delta_{i}_{l}_{d}")
                 model.Add(dev >= x_var - b_lots)
                 model.Add(dev >= b_lots - x_var)
+                dev_vars[i, l, d] = (dev, b_lots)
                 delta_terms.append(L * dev)
 
     # Explicit Monetary Cost Objective (scaled to integer cents: 100 = $1.00 USD)
@@ -852,34 +1065,88 @@ def solve_cpsat_schedule(
     unfill_expr_terms: list[cp_model.LinearExpr] = []
     fg_ship_hold_credit_terms: list[cp_model.LinearExpr] = []
 
-    for r in orders_df.itertuples(index=False):
-        oid = str(r.order_id)
-        qty_o = int(r.qty)
-        base_w = int(r.priority_weight)
-        pen_usd = float(getattr(r, "late_penalty_per_unit", 2.0))
-        w_mult = float(getattr(r, "weight_multiplier", 1.0))
-        is_locked = bool(getattr(r, "strict_deadline_lock", False))
-        tier_mult = weights.vip_multiplier if str(r.customer_tier) == "VIP" else 1.0
+    has_daily_pen = (
+        "penalty_usd_unit_day" in ship_df.columns
+        and not ship_df.empty
+        and (ship_df["penalty_usd_unit_day"].fillna(0.0).astype(float) > 0.0).any()
+    )
+    backlog_vars: dict[tuple[str, int], tuple[cp_model.IntVar, int]] = {}
+
+    for r_sh in ship_df.itertuples(index=False):
+        sid = str(r_sh.shipment_id)
+        qty_s = int(r_sh.ship_qty)
+        base_w = int(r_sh.priority_weight)
+        pen_usd = float(getattr(r_sh, "late_penalty_per_unit", 2.0))
+        w_mult = float(getattr(r_sh, "weight_multiplier", 1.0))
+        is_locked = bool(getattr(r_sh, "strict_deadline_lock", False))
+        tier_mult = weights.vip_multiplier if str(r_sh.customer_tier) == "VIP" else 1.0
         lock_mult = 2.0 if is_locked else 1.0
 
-        eff_late_cents = max(
-            1,
-            int(round(COST_SCALE * weights.late_cost_weight * pen_usd * w_mult * tier_mult * lock_mult)),
-        ) + base_w
-        eff_unfill_cents = max(
-            1,
-            int(round(COST_SCALE * weights.unfill_penalty_mult * pen_usd * w_mult * lock_mult)),
-        )
-        shortage_expr_terms.append(eff_late_cents * (qty_o - ot[oid]))
-        unfill_expr_terms.append(eff_unfill_cents * (qty_o - fill[oid]))
+        if has_daily_pen:
+            pen_day = float(getattr(r_sh, "penalty_usd_unit_day", pen_usd))
+            eff_d_s = int(r_sh.eff_due_day)
+            # Missing a full shipment (partial_allowed = 0) forfeits at least a 3-day shipment window
+            eff_late_cents = max(
+                1,
+                int(round(COST_SCALE * weights.late_cost_weight * pen_day * 3.0 * w_mult * tier_mult * lock_mult)),
+            ) + base_w
+            rem_h_days = max(15, H - min(eff_d_s, H - 1))
+            eff_unfill_cents = max(
+                100,
+                int(round(COST_SCALE * weights.late_cost_weight * pen_day * rem_h_days * w_mult * lock_mult)),
+            )
+        else:
+            eff_late_cents = max(
+                1,
+                int(round(COST_SCALE * weights.late_cost_weight * pen_usd * w_mult * tier_mult * lock_mult)),
+            ) + base_w
+            eff_unfill_cents = max(
+                1,
+                int(round(COST_SCALE * weights.unfill_penalty_mult * pen_usd * w_mult * lock_mult)),
+            )
+
+        shortage_expr_terms.append(eff_late_cents * (qty_s - ot_ship_expr[sid]))
+        unfill_expr_terms.append(eff_unfill_cents * (qty_s - fill_ship_expr[sid]))
 
         if weights.hold_cost_weight > 0:
-            fg_o = str(r.fg_id)
-            raw_due_o = int(getattr(r, "etd_day", r.due_day))
-            hold_days_saved = max(0, H - min(raw_due_o, H))
-            fg_h_cents = int(round(COST_SCALE * weights.hold_cost_weight * hold_cost_map.get(fg_o, 0.0) * hold_days_saved))
+            fg_s = str(r_sh.fg_id)
+            raw_due_s = int(getattr(r_sh, "etd_day", r_sh.due_day))
+            hold_days_saved = max(0, H - min(raw_due_s, H))
+            fg_h_cents = int(round(COST_SCALE * weights.hold_cost_weight * hold_cost_map.get(fg_s, 0.0) * hold_days_saved))
             if fg_h_cents > 0:
-                fg_ship_hold_credit_terms.append(-fg_h_cents * ot[oid])
+                fg_ship_hold_credit_terms.append(-fg_h_cents * ot_ship_expr[sid])
+
+    # Sparse checkpoint backlog tardiness penalty (deadline cutoffs + weekly grid -> 8x fewer vars)
+    if has_daily_pen:
+        for f in fg_items:
+            f_ships = ship_df[ship_df["fg_id"] == f]
+            if f_ships.empty:
+                continue
+            tot_q_f = max(1, int(f_ships["ship_qty"].sum()))
+            weighted_pen_day = float(
+                (
+                    f_ships["penalty_usd_unit_day"].astype(float)
+                    * f_ships["ship_qty"].astype(float)
+                    * f_ships["weight_multiplier"].astype(float)
+                ).sum()
+                / tot_q_f
+            )
+            oh_f = oh.get(f, 0)
+            ship_cuts = {min(max(0, int(d_c)), H - 1) for d_c in f_ships["eff_due_day"].astype(int)}
+            checkpoints = sorted(ship_cuts | set(range(0, H, 7)) | {H - 1})
+            for idx_cp, cp_d in enumerate(checkpoints):
+                next_cp = checkpoints[idx_cp + 1] if idx_cp + 1 < len(checkpoints) else H
+                span_days = max(1, next_cp - cp_d)
+                due_cum_d = int(f_ships[f_ships["eff_due_day"] <= cp_d]["ship_qty"].sum())
+                ub_back = due_cum_d - oh_f
+                if ub_back > 0:
+                    b_var = model.NewIntVar(0, ub_back, f"back_{f}_{cp_d}")
+                    model.Add(b_var >= ub_back - cum_g_u[f, cp_d])
+                    backlog_vars[f, cp_d] = (b_var, ub_back)
+                    cp_pen_cents = max(
+                        1, int(round(COST_SCALE * weights.late_cost_weight * weighted_pen_day * span_days))
+                    )
+                    shortage_expr_terms.append(cp_pen_cents * b_var)
 
     # Monetary changeover cost: exact lines.changeover_cost per intra-day and inter-day model switch
     chg_cost_cents_by_line = {
@@ -890,19 +1157,25 @@ def solve_cpsat_schedule(
         )
         for l in all_lines
     }
-    changeover_terms: list[cp_model.LinearExpr] = []
+    chg_vars: list[cp_model.IntVar] = []
+    chg_coeffs: list[int] = []
     for (l, d), ci_var in c_intra.items():
-        if chg_cost_cents_by_line[l] > 0:
-            changeover_terms.append(chg_cost_cents_by_line[l] * ci_var)
+        c_val = chg_cost_cents_by_line[l]
+        if c_val > 0:
+            chg_vars.append(ci_var)
+            chg_coeffs.append(c_val)
     for (i, l, d), cinter_var in c_inter.items():
-        if chg_cost_cents_by_line[l] > 0:
-            changeover_terms.append(chg_cost_cents_by_line[l] * cinter_var)
-    changeover_expr = sum(changeover_terms) if changeover_terms else 0
+        c_val = chg_cost_cents_by_line[l]
+        if c_val > 0:
+            chg_vars.append(cinter_var)
+            chg_coeffs.append(c_val)
+    changeover_expr = cp_model.LinearExpr.WeightedSum(chg_vars, chg_coeffs) if chg_vars else 0
 
     # Exact linear WIP & inventory holding cost via algebraic telescoping:
     # sum_{d=0}^{H-1} cum_g_u[i, d] == sum_{d=0}^{H-1} (H - d) * g_u[i, d]
-    # Keeps cumulative prefix variables completely out of the objective for fast LP presolve!
-    holding_terms: list[cp_model.LinearExpr] = list(fg_ship_hold_credit_terms)
+    # Built via C++ WeightedSum to eliminate Python LinearExpr tree construction overhead!
+    hold_vars: list[cp_model.IntVar] = []
+    hold_coeffs: list[int] = []
     if weights.hold_cost_weight > 0:
         for i in prod_items:
             h_i = hold_cost_map.get(i, 0.0)
@@ -910,8 +1183,8 @@ def solve_cpsat_schedule(
                 for d in days:
                     coeff = int(round(COST_SCALE * weights.hold_cost_weight * h_i * (H - d)))
                     if coeff > 0:
-                        holding_terms.append(coeff * g_u[i, d])
-        # Pre-aggregate child holding credits per parent item
+                        hold_vars.append(g_u[i, d])
+                        hold_coeffs.append(coeff)
         child_hold_per_parent: dict[str, float] = {}
         for r_b in bom_df.itertuples(index=False):
             p_id = str(r_b.parent_id)
@@ -925,19 +1198,26 @@ def solve_cpsat_schedule(
             if h_child_sum > 0:
                 cred_cents = int(round(COST_SCALE * weights.hold_cost_weight * h_child_sum * L * (H - d)))
                 if cred_cents > 0:
-                    holding_terms.append(-cred_cents * x_var)
-    holding_expr = sum(holding_terms) if holding_terms else 0
+                    hold_vars.append(x_var)
+                    hold_coeffs.append(-cred_cents)
+    holding_core_expr = cp_model.LinearExpr.WeightedSum(hold_vars, hold_coeffs) if hold_vars else 0
+    holding_ship_credit_expr = sum(fg_ship_hold_credit_terms) if fg_ship_hold_credit_terms else 0
+    holding_expr = holding_core_expr + holding_ship_credit_expr
 
     eff_fair_usd = 0.0 if weights.w_fair == 0 else float(weights.fairness_penalty_usd)
     fair_cents = int(round(COST_SCALE * eff_fair_usd))
-    fairness_expr = fair_cents * sum(s_tier.values()) if (fair_cents > 0 and s_tier) else 0
+    fairness_expr = (
+        cp_model.LinearExpr.Sum(list(s_tier.values())) * fair_cents
+        if (fair_cents > 0 and s_tier)
+        else 0
+    )
 
     eff_stab_usd = 0.0 if weights.w_stab == 0 else float(weights.stab_cost_usd_per_unit)
     stab_cents = int(round(COST_SCALE * eff_stab_usd))
     stability_expr = stab_cents * sum(delta_terms) if (stab_cents > 0 and delta_terms) else 0
 
     # Tiny tiebreaker ($0.01 per lot started) prevents superfluous production when holding cost is 0
-    wip_tiebreak_expr = sum(x_lot.values()) if x_lot else 0
+    wip_tiebreak_expr = cp_model.LinearExpr.Sum(list(x_lot.values())) if x_lot else 0
     frozen_guard_expr = 10_000_000 * sum(frozen_shortfall_terms) if frozen_shortfall_terms else 0
 
     model.Minimize(
@@ -960,11 +1240,11 @@ def solve_cpsat_schedule(
     ):
         from src.solver.baselines import _run_greedy_two_stage_dispatcher
 
-        ws_orders = orders_df.copy()
-        ws_orders["_past_due"] = (ws_orders["eff_due_day"] < t0).astype(int)
-        ws_orders = (
-            ws_orders.sort_values(
-                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "order_id"],
+        ws_ships = ship_df.copy()
+        ws_ships["_past_due"] = (ws_ships["eff_due_day"] < t0).astype(int)
+        ws_ships = (
+            ws_ships.sort_values(
+                by=["_past_due", "eff_due_day", "late_penalty_per_unit", "priority_weight", "shipment_id"],
                 ascending=[True, True, False, False, True],
             )
             .drop(columns=["_past_due"])
@@ -972,7 +1252,7 @@ def solve_cpsat_schedule(
         )
         ws_res = _run_greedy_two_stage_dispatcher(
             bundle=bundle,
-            sorted_orders=ws_orders,
+            sorted_orders=ws_ships,
             scenario_name="Internal EDF Warm-Start",
             short_code="WarmStart",
             po_predictions=raw_po_df,
@@ -983,6 +1263,7 @@ def solve_cpsat_schedule(
             use_effective_due=True,
             lot_size=L,
             separate_late_pass=True,
+            prefer_campaign_batching=True,
         )
         effective_warm_start_df = ws_res.schedule_df
 
@@ -998,6 +1279,9 @@ def solve_cpsat_schedule(
                 y_hint[i, l, d] = y_val
                 model.AddHint(x_var, h_lot)
                 model.AddHint(y[i, l, d], y_val)
+                if (i, l, d) in dev_vars:
+                    d_var, b_l = dev_vars[i, l, d]
+                    model.AddHint(d_var, abs(h_lot - b_l))
 
             cum_g_hint_u: dict[tuple[str, int], int] = {}
             for i in prod_items:
@@ -1054,59 +1338,91 @@ def solve_cpsat_schedule(
 
             ot_hint: dict[str, int] = {}
             fg_ot_used: dict[str, int] = {}
-            sorted_ord_rows = list(
-                orders_df.sort_values(
-                    ["eff_due_day", "priority_weight", "order_id"],
+            sorted_ship_rows = list(
+                ship_df.sort_values(
+                    ["eff_due_day", "priority_weight", "shipment_id"],
                     ascending=[True, False, True],
                 ).itertuples(index=False)
             )
-            # Pass 1: allocate on-time fulfillment ot_hint
-            for r in sorted_ord_rows:
-                oid = str(r.order_id)
-                f = str(r.fg_id)
-                qty_o = int(r.qty)
-                eff_d = min(int(r.eff_due_day), H - 1)
+            # Pass 1: allocate on-time fulfillment ot_hint (enforcing binary full shipment when partial_allowed == 0)
+            for r_sh in sorted_ship_rows:
+                sid = str(r_sh.shipment_id)
+                f = str(r_sh.fg_id)
+                qty_s = int(r_sh.ship_qty)
+                eff_d = min(int(r_sh.eff_due_day), H - 1)
                 avail_due = oh.get(f, 0) + (cum_g_hint_u.get((f, eff_d), 0) if eff_d >= 0 else 0)
-                ot_v = min(qty_o, max(0, avail_due - fg_ot_used.get(f, 0)))
+                free_due = max(0, avail_due - fg_ot_used.get(f, 0))
+                if sid in z_ot_ship:
+                    if free_due >= qty_s and qty_s > 0:
+                        z_ot_val = 1
+                        ot_v = qty_s
+                    elif qty_s == 0:
+                        z_ot_val = 1
+                        ot_v = 0
+                    else:
+                        z_ot_val = 0
+                        ot_v = 0
+                    model.AddHint(z_ot_ship[sid], z_ot_val)
+                else:
+                    ot_v = min(qty_s, free_due)
+                    model.AddHint(ot_ship_var[sid], ot_v)
                 fg_ot_used[f] = fg_ot_used.get(f, 0) + ot_v
-                ot_hint[oid] = ot_v
-                model.AddHint(ot[oid], ot_v)
+                ot_hint[sid] = ot_v
 
             # Pass 2: allocate remaining horizon FG supply to fill_hint without exceeding avail_end
             fg_rem_fill: dict[str, int] = {
                 f: max(0, oh.get(f, 0) + cum_g_hint_u.get((f, H - 1), 0) - fg_ot_used.get(f, 0))
                 for f in fg_items
             }
-            for r in sorted_ord_rows:
-                oid = str(r.order_id)
-                f = str(r.fg_id)
-                qty_o = int(r.qty)
-                ot_v = ot_hint[oid]
-                extra = min(qty_o - ot_v, fg_rem_fill.get(f, 0))
-                fg_rem_fill[f] = fg_rem_fill.get(f, 0) - extra
-                model.AddHint(fill[oid], ot_v + extra)
+            for r_sh in sorted_ship_rows:
+                sid = str(r_sh.shipment_id)
+                f = str(r_sh.fg_id)
+                qty_s = int(r_sh.ship_qty)
+                ot_v = ot_hint[sid]
+                if sid in z_fl_ship:
+                    if ot_v == qty_s:
+                        z_fl_val = 1
+                    elif fg_rem_fill.get(f, 0) >= qty_s:
+                        z_fl_val = 1
+                        fg_rem_fill[f] = fg_rem_fill.get(f, 0) - qty_s
+                    else:
+                        z_fl_val = 0
+                    model.AddHint(z_fl_ship[sid], z_fl_val)
+                else:
+                    extra = min(qty_s - ot_v, fg_rem_fill.get(f, 0))
+                    fg_rem_fill[f] = fg_rem_fill.get(f, 0) - extra
+                    model.AddHint(fill_ship_var[sid], ot_v + extra)
 
-            for tier, grp in orders_df.groupby("customer_tier"):
-                tier_str = str(tier)
-                alpha_c = float(grp["min_fill_rate"].iloc[0])
-                min_req = int(math.ceil(alpha_c * int(grp["qty"].sum())))
-                achieved = sum(ot_hint.get(str(oid), 0) for oid in grp["order_id"])
-                model.AddHint(s_tier[tier_str], max(0, min_req - achieved))
+            for (f, d), (b_var, ub_back) in backlog_vars.items():
+                model.AddHint(b_var, max(0, ub_back - cum_g_hint_u.get((f, d), 0)))
+
+            if not ship_df.empty:
+                for tier, grp in ship_df.groupby("customer_tier"):
+                    tier_str = str(tier)
+                    alpha_c = float(grp["min_fill_rate"].iloc[0])
+                    min_req = int(math.ceil(alpha_c * int(grp["ship_qty"].sum())))
+                    achieved = sum(ot_hint.get(str(sid), 0) for sid in grp["shipment_id"])
+                    model.AddHint(s_tier[tier_str], max(0, min_req - achieved))
 
     solver = cp_model.CpSolver()
     build_elapsed = time.perf_counter() - start_wall
-    if max_time_in_seconds >= 2.0:
+    if H > 40:
+        deduct = min(build_elapsed, max_time_in_seconds * 0.55)
+        remaining_budget = max(1.15, max_time_in_seconds - deduct - 0.05)
+    elif max_time_in_seconds >= 2.0:
         deduct = min(build_elapsed, max_time_in_seconds * 0.25)
         remaining_budget = max(1.5, max_time_in_seconds - deduct - 0.05)
     else:
         remaining_budget = max(0.5, max_time_in_seconds - min(build_elapsed, max_time_in_seconds * 0.20))
     solver.parameters.max_time_in_seconds = remaining_budget
-    solver.parameters.relative_gap_limit = float(relative_gap_limit)
+    solver.parameters.relative_gap_limit = 0.0 if (H <= 20 and L == 1) else float(relative_gap_limit)
     solver.parameters.num_workers = num_workers
     solver.parameters.random_seed = 2027
-    if H > 40 and remaining_budget <= 4.0:
-        # Skip heavy presolve probing on long-horizon interactive solves so warm-start LNS starts immediately
+    if H > 40:
+        # Cap presolve to 1 pass (~0.4s instead of 1.65s) so validated warm-start & LNS run immediately
         solver.parameters.cp_model_probing_level = 0
+        solver.parameters.max_presolve_iterations = 1
+        solver.parameters.symmetry_level = 0
 
     raw_status = solver.Solve(model)
     elapsed = time.perf_counter() - start_wall
@@ -1166,8 +1482,23 @@ def solve_cpsat_schedule(
                     first_idx = grp.index[0]
                     sched_df.loc[first_idx, "good_qty"] += diff
         slacks_out = {k: int(solver.Value(v)) for k, v in s_tier.items()}
-        ot_alloc_out = {oid: int(solver.Value(v)) for oid, v in ot.items()}
-        fill_alloc_out = {oid: int(solver.Value(v)) for oid, v in fill.items()}
+        ship_ot_out: dict[str, int] = {}
+        ship_fill_out: dict[str, int] = {}
+        ot_alloc_out: dict[str, int] = {str(oid): 0 for oid in orders_df["order_id"]}
+        fill_alloc_out: dict[str, int] = {str(oid): 0 for oid in orders_df["order_id"]}
+
+        for sid, q_s in ship_qty_map.items():
+            if sid in z_ot_ship:
+                ot_val = q_s * int(solver.Value(z_ot_ship[sid]))
+                fl_val = q_s * int(solver.Value(z_fl_ship[sid]))
+            else:
+                ot_val = int(solver.Value(ot_ship_var[sid]))
+                fl_val = int(solver.Value(fill_ship_var[sid]))
+            ship_ot_out[sid] = ot_val
+            ship_fill_out[sid] = fl_val
+            oid_p = ship_order_map[sid]
+            ot_alloc_out[oid_p] = ot_alloc_out.get(oid_p, 0) + ot_val
+            fill_alloc_out[oid_p] = fill_alloc_out.get(oid_p, 0) + fl_val
         obj_val = float(solver.ObjectiveValue())
     else:
         sched_df = pd.DataFrame(
@@ -1176,6 +1507,8 @@ def solve_cpsat_schedule(
         slacks_out = {}
         ot_alloc_out = {}
         fill_alloc_out = {}
+        ship_ot_out = {}
+        ship_fill_out = {}
         obj_val = float("nan")
 
     return ScheduleResult(
@@ -1194,6 +1527,8 @@ def solve_cpsat_schedule(
         capacity_mode=capacity_mode,
         order_ot_alloc=ot_alloc_out,
         order_fill_alloc=fill_alloc_out,
+        shipment_ot_alloc=ship_ot_out,
+        shipment_fill_alloc=ship_fill_out,
     )
 
 

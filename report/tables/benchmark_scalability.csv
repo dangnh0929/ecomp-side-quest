@@ -1,5 +1,5 @@
-profile,orders_count,horizon_days,total_units,monthly_equivalent_units,auto_lot_size,capacity_mode,status,Solver_Runtime_Sec,Manual_SAP_Hours_Equiv,Speedup_vs_Manual_3_5h_x,OTD_Pct,VIP_OTD_Pct,Total_Disruption_Cost_USD
-v1_Small_3.8k,18,14,3950,8464,1,unit,FEASIBLE,3.997,3.5,3152.4,80.2,97.29,452938.36
-Mid_Factory_33k_mo,7,30,33000,33000,50,unit,FEASIBLE,3.987,3.5,3160.3,99.1,100.0,192675.58
-Official_Data2_56k_84d,40,84,56355,20127,10,seconds,FEASIBLE,4.378,3.5,2878.0,90.91,90.32,93196.72
-Factory_Scale_110k_mo,7,30,110000,110000,100,unit,FEASIBLE,3.987,3.5,3160.3,97.13,95.16,434847.27
+profile,orders_count,horizon_days,total_units,monthly_equivalent_units,auto_lot_size,capacity_mode,status,Solver_Runtime_Sec,Manual_SAP_Hours_Equiv,Speedup_vs_Manual_3_5h_x,OTD_Pct,Shipment_OTD_Pct,On_Time_Shipments,Total_Shipments,VIP_OTD_Pct,Total_Disruption_Cost_USD
+v1_Small_3.8k,18,14,3950,8464,1,unit,FEASIBLE,3.988,3.5,3159.5,79.01,44.44,8,18,92.41,760273.19
+Mid_Factory_33k_mo,7,30,33000,33000,50,unit,FEASIBLE,3.995,3.5,3153.9,97.99,85.71,6,7,100.0,230875.99
+Official_Data2_56k_84d,40,84,56355,20127,10,seconds,FEASIBLE,4.034,3.5,3123.5,89.22,92.68,76,82,85.51,2301335.42
+Factory_Scale_110k_mo,7,30,110000,110000,100,unit,FEASIBLE,4.048,3.5,3112.6,98.18,71.43,5,7,99.9,424033.16

@@ -45,8 +45,9 @@ def _run_greedy_two_stage_dispatcher(
     use_effective_due: bool = True,
     lot_size: int = 1,
     separate_late_pass: bool = False,
+    prefer_campaign_batching: bool = False,
 ) -> ScheduleResult:
-    """Order-driven greedy two-stage shop-floor dispatcher preserving strict feasibility."""
+    """Order/shipment-driven greedy two-stage shop-floor dispatcher preserving strict feasibility."""
     start_wall = time.perf_counter()
 
     items_df = bundle.items
@@ -55,8 +56,11 @@ def _run_greedy_two_stage_dispatcher(
     orders_df = bundle.orders
     raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
 
-    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
-    H = max(H, int(orders_df["due_day"].max()) + 1)
+    max_due_base = int(orders_df["due_day"].max()) if not orders_df.empty else 13
+    if not sorted_orders.empty and "due_day" in sorted_orders.columns:
+        max_due_base = max(max_due_base, int(sorted_orders["due_day"].max()))
+    H = int(horizon_days) if horizon_days is not None else max_due_base + 1
+    H = max(H, max_due_base + 1)
 
     eff_po_df = compute_effective_po_arrivals(
         po_df=raw_po_df,
@@ -107,9 +111,12 @@ def _run_greedy_two_stage_dispatcher(
         for d in range(H)
     }
 
-    # O(1) incremental tracking arrays for starts, good output, and cumulative BOM balances
+    # O(1) incremental tracking arrays for starts, good output, line setups, and cumulative BOM balances
     daily_starts_arr: dict[str, list[int]] = {i: [0] * H for i in prod_items}
     daily_good_arr: dict[str, list[int]] = {i: [0] * H for i in prod_items}
+    line_day_active: dict[str, list[set[str]]] = {
+        str(l): [set() for _ in range(H)] for l in lines_df["line_id"]
+    }
     cum_sf_avail_arr: dict[str, list[int]] = {
         i: [0] * H for i in prod_items if typ[i] == "SF"
     }
@@ -119,6 +126,8 @@ def _run_greedy_two_stage_dispatcher(
         if delta == 0:
             return 0
         starts[item_id, line_id, day] += delta
+        if starts[item_id, line_id, day] > 0:
+            line_day_active[line_id][day].add(item_id)
         before_g = daily_good_arr[item_id][day]
         daily_starts_arr[item_id][day] += delta
         after_g = (yld[item_id] * daily_starts_arr[item_id][day]) // 100
@@ -197,41 +206,116 @@ def _run_greedy_two_stage_dispatcher(
 
     L = max(1, int(lot_size))
 
-    def schedule_item_by_cutoff(item_id: str, target_good_add: int, latest_day: int) -> int:
-        """Greedily schedule starts of ``item_id`` across [t0, latest_day] to yield ``target_good_add``."""
-        if target_good_add <= 0 or latest_day < t0:
+    def _last_active_items_before(line_id: str, day: int) -> set[str]:
+        ld_arr = line_day_active[line_id]
+        for tau in range(day - 1, -1, -1):
+            if ld_arr[tau]:
+                return ld_arr[tau]
+        return set()
+
+    def _is_zero_switch_line(item_id: str, line_id: str, day: int) -> bool:
+        today_act = line_day_active[line_id][day]
+        if item_id in today_act:
+            return True
+        if today_act:
+            return False
+        prev_act = _last_active_items_before(line_id, day)
+        return (not prev_act) or (item_id in prev_act)
+
+    def _line_switch_rank(item_id: str, line_id: str, day: int) -> tuple[int, int]:
+        today_act = line_day_active[line_id][day]
+        add_cap_l = max_line_add(item_id, line_id, day)
+        if item_id in today_act:
+            return (4, add_cap_l)
+        if not today_act:
+            prev_act = _last_active_items_before(line_id, day)
+            if item_id in prev_act:
+                return (3, add_cap_l)
+            if not prev_act:
+                return (2, add_cap_l)
+            return (1, add_cap_l)
+        return (0, add_cap_l)
+
+    def schedule_item_by_cutoff(
+        item_id: str,
+        target_good_add: int,
+        latest_day: int,
+        earliest_day: int | None = None,
+    ) -> int:
+        """Greedily schedule starts of ``item_id`` across [start_d, latest_day] to yield ``target_good_add``."""
+        start_d = max(t0, int(earliest_day) if earliest_day is not None else t0)
+        end_d = min(int(latest_day), H - 1)
+        if target_good_add <= 0 or end_d < start_d:
             return 0
         achieved_good = 0
         stage_lines = lines_by_stage[typ[item_id]]
 
-        for d in range(t0, min(latest_day, H - 1) + 1):
-            still_needed_good = target_good_add - achieved_good
-            if still_needed_good <= 0:
-                break
-            needed_starts = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
-            if L > 1:
-                needed_starts = int(math.ceil(needed_starts / L)) * L
+        def _fill_pass(mode: str) -> None:
+            """Fill starts across [start_d, end_d].
 
-            # Prefer lines already set up for item_id on day d, then lines with most free capacity
-            ordered_lines = sorted(
-                stage_lines,
-                key=lambda l: (starts[item_id, l, d] > 0, max_line_add(item_id, l, d)),
-                reverse=True,
-            )
-            for l in ordered_lines:
-                if needed_starts <= 0:
+            modes:
+              - 'zero_switch': only lines with 0 intra-day and 0 inter-day switches
+              - 'inter_only': idle lines only (allows 1 inter-day switch to start a campaign, 0 intra-day switches)
+              - 'any': also allows intra-day sharing on partially used lines
+            """
+            nonlocal achieved_good
+            for d in range(start_d, end_d + 1):
+                still_needed_good = target_good_add - achieved_good
+                if still_needed_good <= 0:
                     break
-                raw_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
-                add_cap = (raw_cap // L) * L if L > 1 else raw_cap
-                if add_cap > 0:
-                    delta_g = _record_start_delta(item_id, l, d, add_cap)
-                    achieved_good += delta_g
-                    still_needed_good = target_good_add - achieved_good
-                    if still_needed_good > 0:
-                        ns = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
-                        needed_starts = int(math.ceil(ns / L)) * L if L > 1 else ns
+                needed_starts = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+                if L > 1:
+                    needed_starts = int(math.ceil(needed_starts / L)) * L
+
+                if prefer_campaign_batching:
+                    if mode == "zero_switch":
+                        cand_lines = [l for l in stage_lines if _is_zero_switch_line(item_id, l, d)]
+                    elif mode == "inter_only":
+                        cand_lines = [
+                            l
+                            for l in stage_lines
+                            if _is_zero_switch_line(item_id, l, d) or (not line_day_active[l][d])
+                        ]
                     else:
-                        needed_starts = 0
+                        cand_lines = stage_lines
+                    ordered_lines = sorted(
+                        cand_lines,
+                        key=lambda l: _line_switch_rank(item_id, l, d),
+                        reverse=True,
+                    )
+                else:
+                    ordered_lines = sorted(
+                        stage_lines,
+                        key=lambda l: (starts[item_id, l, d] > 0, max_line_add(item_id, l, d)),
+                        reverse=True,
+                    )
+
+                for l in ordered_lines:
+                    if needed_starts <= 0:
+                        break
+                    raw_cap = min(needed_starts, max_line_add(item_id, l, d), max_mat_add(item_id, d))
+                    add_cap = (raw_cap // L) * L if L > 1 else raw_cap
+                    if add_cap > 0:
+                        delta_g = _record_start_delta(item_id, l, d, add_cap)
+                        achieved_good += delta_g
+                        still_needed_good = target_good_add - achieved_good
+                        if still_needed_good > 0:
+                            ns = int(math.ceil(100.0 * still_needed_good / yld[item_id]))
+                            needed_starts = int(math.ceil(ns / L)) * L if L > 1 else ns
+                        else:
+                            needed_starts = 0
+
+        if prefer_campaign_batching:
+            # Pass A: 0-switch continuation on dedicated/unused line across [start_d, end_d]
+            _fill_pass("zero_switch")
+            # Pass B: recruit an idle line (inter-day campaign switch, zero intra-day switches)
+            if achieved_good < target_good_add:
+                _fill_pass("inter_only")
+            # Pass C: last-resort intra-day line sharing only if deadline still unmet
+            if achieved_good < target_good_add:
+                _fill_pass("any")
+        else:
+            _fill_pass("any")
         return achieved_good
 
     # Track unallocated FG inventory (on-hand + already produced good FG)
@@ -240,8 +324,16 @@ def _run_greedy_two_stage_dispatcher(
     }
 
     sorted_orders_exec = sorted_orders.copy()
+    if "qty" not in sorted_orders_exec.columns and "ship_qty" in sorted_orders_exec.columns:
+        sorted_orders_exec["qty"] = sorted_orders_exec["ship_qty"].astype(int)
+
     if use_effective_due:
-        sorted_orders_exec["target_due_day"] = compute_effective_due_series(sorted_orders_exec)
+        if "eff_due_day" in sorted_orders_exec.columns:
+            sorted_orders_exec["target_due_day"] = sorted_orders_exec["eff_due_day"].astype(int).clip(lower=0)
+        elif "ready_by_day" in sorted_orders_exec.columns:
+            sorted_orders_exec["target_due_day"] = sorted_orders_exec["ready_by_day"].astype(int).clip(lower=0)
+        else:
+            sorted_orders_exec["target_due_day"] = compute_effective_due_series(sorted_orders_exec)
     else:
         sorted_orders_exec["target_due_day"] = (
             sorted_orders_exec["etd_day"].astype(int)
@@ -249,8 +341,50 @@ def _run_greedy_two_stage_dispatcher(
             else sorted_orders_exec["due_day"].astype(int)
         )
 
-    def _dispatch_order_until(f_id: str, qty_rem: int, cutoff_day: int) -> int:
-        if qty_rem <= 0 or cutoff_day < t0:
+    # Group interleaved split shipments into 12-day SKU campaign waves when campaign batching is active
+    if prefer_campaign_batching and H > 25 and len(sorted_orders_exec) > 12:
+        wave_df = sorted_orders_exec.copy()
+        wave_df["_past_due"] = (wave_df["target_due_day"] < t0).astype(int)
+        wave_df["_wave"] = wave_df["target_due_day"] // 12
+        fg_wave_min_due = wave_df.groupby(["_past_due", "_wave", "fg_id"])["target_due_day"].transform("min")
+        wave_df["_fg_wave_due"] = fg_wave_min_due
+        sorted_orders_exec = (
+            wave_df.sort_values(
+                by=["_past_due", "_wave", "_fg_wave_due", "fg_id", "target_due_day"],
+                ascending=[True, True, True, True, True],
+            )
+            .drop(columns=["_past_due", "_wave", "_fg_wave_due"])
+            .reset_index(drop=True)
+        )
+
+    # Precompute total horizon SF demand for multi-day SF campaign batching (avoids daily SF thrashing)
+    total_sf_horizon_good_need: dict[str, int] = {i: 0 for i in prod_items if typ[i] == "SF"}
+    if prefer_campaign_batching and not sorted_orders_exec.empty:
+        fg_tot_dem = sorted_orders_exec.groupby("fg_id")["qty"].sum().to_dict()
+        for f_k, q_f in fg_tot_dem.items():
+            net_fg = max(0, int(q_f) - oh.get(str(f_k), 0))
+            fg_st_tot = int(math.ceil(100.0 * net_fg / yld[str(f_k)]))
+            for c_id, qp in bom_children.get(str(f_k), []):
+                if typ[c_id] == "SF":
+                    total_sf_horizon_good_need[c_id] = total_sf_horizon_good_need.get(c_id, 0) + qp * fg_st_tot
+    sf_min_campaign_good: dict[str, int] = {
+        i: max(cap.get(l, 500) for l in lines_by_stage["SF"]) * 3
+        if lines_by_stage["SF"]
+        else 1500
+        for i in prod_items
+        if typ[i] == "SF"
+    }
+
+    has_earliest_col = "earliest_start_day" in sorted_orders_exec.columns
+
+    def _dispatch_order_until(
+        f_id: str,
+        qty_rem: int,
+        cutoff_day: int,
+        earliest_fg_day: int = t0,
+    ) -> int:
+        eff_start = max(t0, int(earliest_fg_day))
+        if qty_rem <= 0 or cutoff_day < eff_start:
             return qty_rem
         curr_total_fg = oh.get(f_id, 0) + sum(daily_good_of(f_id, d) for d in range(cutoff_day + 1))
         free_fg = max(0, curr_total_fg - allocated_fg_by_item[f_id])
@@ -264,38 +398,58 @@ def _run_greedy_two_stage_dispatcher(
         for child_id, q_per in bom_children.get(f_id, []):
             if typ[child_id] == "SF":
                 sf_cutoff = cutoff_day - lag[child_id]
+                sf_earliest = max(t0, eff_start - max(7, lag[child_id] + 3))
                 if sf_cutoff >= t0:
                     sf_free = cum_avail_child(child_id, cutoff_day) - cum_consumed_child(
                         child_id, H - 1
                     )
                     sf_short = max(0, q_per * fg_starts_est - max(0, sf_free))
                     if sf_short > 0:
-                        schedule_item_by_cutoff(child_id, sf_short, sf_cutoff)
+                        if prefer_campaign_batching and H > 25:
+                            # Batch SF into a multi-day campaign up to remaining horizon SF need
+                            tot_sf_prod_so_far = oh.get(child_id, 0) + sum(
+                                daily_good_of(child_id, tau) for tau in range(H)
+                            )
+                            rem_horizon_sf = max(
+                                sf_short,
+                                total_sf_horizon_good_need.get(child_id, 0) - tot_sf_prod_so_far,
+                            )
+                            sf_target = min(
+                                rem_horizon_sf,
+                                max(sf_short, sf_min_campaign_good.get(child_id, sf_short)),
+                            )
+                        else:
+                            sf_target = sf_short
+                        schedule_item_by_cutoff(
+                            child_id, sf_target, sf_cutoff, earliest_day=min(sf_earliest, sf_cutoff)
+                        )
 
-        added_fg = schedule_item_by_cutoff(f_id, qty_rem, cutoff_day)
+        added_fg = schedule_item_by_cutoff(f_id, qty_rem, cutoff_day, earliest_day=eff_start)
         allocated_fg_by_item[f_id] += min(qty_rem, added_fg)
         qty_rem -= min(qty_rem, added_fg)
         return qty_rem
 
     if separate_late_pass:
-        # Pass 1 across all orders (on-time deadlines first), then Pass 2 (late horizon recovery)
-        leftovers: list[tuple[str, int]] = []
+        # Pass 1 across all orders/shipments (on-time deadlines first), then Pass 2 (late horizon recovery)
+        leftovers: list[tuple[str, int, int]] = []
         for r in sorted_orders_exec.itertuples(index=False):
             f_id = str(r.fg_id)
             due_d = min(int(r.target_due_day), H - 1)
-            rem = _dispatch_order_until(f_id, int(r.qty), due_d)
+            e_day = int(getattr(r, "earliest_start_day", t0)) if has_earliest_col else t0
+            rem = _dispatch_order_until(f_id, int(r.qty), due_d, earliest_fg_day=e_day)
             if rem > 0:
-                leftovers.append((f_id, rem))
-        for f_id, rem in leftovers:
-            _dispatch_order_until(f_id, rem, H - 1)
+                leftovers.append((f_id, rem, e_day))
+        for f_id, rem, e_day in leftovers:
+            _dispatch_order_until(f_id, rem, H - 1, earliest_fg_day=e_day)
     else:
         for r in sorted_orders_exec.itertuples(index=False):
             f_id = str(r.fg_id)
             qty_o = int(r.qty)
             due_d = min(int(r.target_due_day), H - 1)
-            qty_o = _dispatch_order_until(f_id, qty_o, due_d)
+            e_day = int(getattr(r, "earliest_start_day", t0)) if has_earliest_col else t0
+            qty_o = _dispatch_order_until(f_id, qty_o, due_d, earliest_fg_day=e_day)
             if qty_o > 0:
-                _dispatch_order_until(f_id, qty_o, H - 1)
+                _dispatch_order_until(f_id, qty_o, H - 1, earliest_fg_day=e_day)
 
     # Materialize schedule_df with exact integer yield reconciliation per (item_id, day)
     rows = []
@@ -349,6 +503,72 @@ def _run_greedy_two_stage_dispatcher(
     )
 
 
+def _build_production_plan_work_orders(
+    bundle: ODMDataBundle,
+    H: int,
+) -> pd.DataFrame:
+    """Translate weekly ``input_production -> production_plan`` buckets into SAP MRP work orders.
+
+    Each row ``(fg_id, week_start_day, planned_good_qty)`` becomes a weekly SAP work order
+    released at ``earliest_start_day = max(0, week_start_day)`` with weekly bucket target
+    ``etd_day = min(H - 1, max(0, week_start_day) + 6)``. Intra-week tie-breaking follows
+    earliest customer delivery ETD and total customer volume for that FG SKU.
+    """
+    pp_df = bundle.production_plan
+    assert pp_df is not None and not pp_df.empty
+
+    orders_df = bundle.orders
+    fg_min_etd: dict[str, int] = {}
+    fg_cust_vol: dict[str, int] = {}
+    if not orders_df.empty:
+        sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
+        fg_min_etd = orders_df.groupby("fg_id")[sort_col].min().astype(int).to_dict()
+        cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
+        tmp = orders_df.copy()
+        tmp["_cv"] = tmp["customer_id"].map(cust_vol).fillna(0).astype(int)
+        fg_cust_vol = tmp.groupby("fg_id")["_cv"].max().astype(int).to_dict()
+
+    w_col = "week_start_day" if "week_start_day" in pp_df.columns else "week_start"
+    wo_rows = []
+    for idx, r in enumerate(pp_df.itertuples(index=False)):
+        fg_id = str(r.fg_id).strip()
+        w_start = int(getattr(r, w_col, 0))
+        e_start = max(0, w_start)
+        w_end = min(H - 1, max(e_start, w_start + 6))
+        good_q = int(getattr(r, "planned_good_qty", 0))
+        if good_q <= 0 and hasattr(r, "planned_starts"):
+            yld_v = int(getattr(r, "yield_pct", 100))
+            good_q = (yld_v * int(r.planned_starts)) // 100
+        if good_q <= 0:
+            continue
+        wo_rows.append(
+            {
+                "order_id": f"SAP_PP_{idx + 1:03d}_{fg_id}",
+                "fg_id": fg_id,
+                "qty": good_q,
+                "earliest_start_day": e_start,
+                "due_day": w_end,
+                "etd_day": w_end,
+                "_w_start": w_start,
+                "_fg_etd": fg_min_etd.get(fg_id, w_end),
+                "_fg_cvol": fg_cust_vol.get(fg_id, 0),
+            }
+        )
+
+    if not wo_rows:
+        return pd.DataFrame()
+    wo_df = pd.DataFrame(wo_rows)
+    wo_df = (
+        wo_df.sort_values(
+            by=["_w_start", "_fg_etd", "_fg_cvol", "fg_id"],
+            ascending=[True, True, False, True],
+        )
+        .drop(columns=["_w_start", "_fg_etd", "_fg_cvol"])
+        .reset_index(drop=True)
+    )
+    return wo_df
+
+
 def run_sap_static_baseline(
     bundle: ODMDataBundle,
     po_predictions: pd.DataFrame | None = None,
@@ -359,39 +579,56 @@ def run_sap_static_baseline(
     disruption_delays: dict[str, int] | None = None,
     simulate_realized_delays: bool = True,
 ) -> ScheduleResult:
-    """Legacy SAP Static Baseline (``SAP_Deadline_Volume``).
+    """Original SAP Production Plan / Legacy SAP Static Baseline (``SAP Static``).
 
-    Replicates legacy ERP/SAP MRP production sequencing:
-      1. Sorts orders statically by raw delivery deadline (``etd_day`` / ``due_day`` ascending,
-         ignoring 7-day pre-shipment QC testing & customs clearance lead-time buffers),
-         breaking conflicts by **total client order volume** descending (so 60k-70k major
-         clients preempt 10k-20k smaller clients regardless of contractual penalty rate),
-         without optimizing ``~17,000`` changeover batching.
-      2. When ``simulate_realized_delays=True`` and upstream raw material delays exist
-         (``reported_delay_days != 0`` or ``disruption_delays``), SAP releases its static
-         nominal schedule assuming planned arrivals and then suffers shop-floor line
-         starvation, backlog deferral, and emergency changeovers when realized material
-         delays strike (simulated via ``simulate_realized_execution()``).
+    Follows the finalized v2.1 Data Contract rule:
+      1. When ``bundle.production_plan`` is populated (``input_production.xlsx -> production_plan``),
+         executes the **Original SAP Production Plan** directly by releasing weekly planned FG buckets
+         (and upstream BOM SF requirements) across active ``line_calendar`` workdays under nominal
+         planned material arrivals.
+      2. When ``bundle.production_plan`` is absent (legacy CSV datasets), falls back to static
+         SAP MRP order sequencing (raw ``etd_day`` / ``due_day`` ascending, ties broken by total
+         client order volume descending, ignoring pre-ship QC/customs buffers and ``~$17,000``
+         changeover batching).
+      3. When ``simulate_realized_delays=True`` and upstream raw material delays exist
+         (``reported_delay_days != 0`` or ``disruption_delays``), simulates realized shop-floor
+         execution via ``simulate_realized_execution()`` against actual delayed PO arrivals.
     """
     start_wall = time.perf_counter()
 
     orders_df = bundle.orders.copy()
-    cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
-    orders_df["_cust_vol"] = orders_df["customer_id"].map(cust_vol).fillna(0).astype(int)
-    sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
-    sorted_orders = (
-        orders_df.sort_values(
-            by=[sort_col, "_cust_vol", "order_id"],
-            ascending=[True, False, True],
-        )
-        .drop(columns=["_cust_vol"])
-        .reset_index(drop=True)
+    has_prod_plan = bundle.production_plan is not None and not bundle.production_plan.empty
+    scenario_label = (
+        "Original SAP Production Plan (Baseline)"
+        if has_prod_plan
+        else "Legacy SAP Static (Deadline+Volume)"
     )
 
-    raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
-    H = int(horizon_days) if horizon_days is not None else int(orders_df["due_day"].max()) + 1
-    H = max(H, int(orders_df["due_day"].max()) + 1)
+    max_due = int(orders_df["due_day"].max()) if not orders_df.empty else 13
+    if bundle.shipments is not None and not bundle.shipments.empty and "etd_day" in bundle.shipments.columns:
+        max_due = max(max_due, int(bundle.shipments["etd_day"].max()))
+    H = int(horizon_days) if horizon_days is not None else int(bundle.horizon_days or (max_due + 1))
+    H = max(H, max_due + 1)
 
+    if has_prod_plan:
+        sap_work_orders = _build_production_plan_work_orders(bundle, H)
+    else:
+        sap_work_orders = pd.DataFrame()
+
+    if sap_work_orders.empty:
+        cust_vol = orders_df.groupby("customer_id")["qty"].sum().to_dict()
+        orders_df["_cust_vol"] = orders_df["customer_id"].map(cust_vol).fillna(0).astype(int)
+        sort_col = "etd_day" if "etd_day" in orders_df.columns else "due_day"
+        sap_work_orders = (
+            orders_df.sort_values(
+                by=[sort_col, "_cust_vol", "order_id"],
+                ascending=[True, False, True],
+            )
+            .drop(columns=["_cust_vol"])
+            .reset_index(drop=True)
+        )
+
+    raw_po_df = po_predictions if po_predictions is not None else bundle.po_arrivals
     has_reported = (
         "reported_delay_days" in raw_po_df.columns
         and (raw_po_df["reported_delay_days"].fillna(0).astype(int) != 0).any()
@@ -407,7 +644,7 @@ def run_sap_static_baseline(
     )
 
     if simulate_realized_delays and (has_reported or has_shock):
-        # Phase 1: Legacy SAP builds its static weekly schedule on nominal planned PO arrivals
+        # Phase 1: Original SAP Production Plan built on nominal planned PO arrivals
         nominal_po_df = raw_po_df.copy()
         if "reported_delay_days" in nominal_po_df.columns:
             nominal_po_df["reported_delay_days"] = 0
@@ -416,8 +653,8 @@ def run_sap_static_baseline(
 
         static_res = _run_greedy_two_stage_dispatcher(
             bundle=bundle,
-            sorted_orders=sorted_orders,
-            scenario_name="Legacy SAP Static (Deadline+Volume)",
+            sorted_orders=sap_work_orders,
+            scenario_name=scenario_label,
             short_code="SAP Static",
             po_predictions=nominal_po_df,
             arrival_mode="planned",
@@ -428,7 +665,7 @@ def run_sap_static_baseline(
             use_effective_due=False,
         )
 
-        # Phase 2: Realize static SAP schedule on the shop floor under actual delayed material arrivals
+        # Phase 2: Realize Original SAP Production Plan on the shop floor under actual delayed POs
         from src.kpi.evaluator import simulate_realized_execution
 
         executed_df = simulate_realized_execution(
@@ -439,7 +676,7 @@ def run_sap_static_baseline(
         )
         elapsed = time.perf_counter() - start_wall
         return ScheduleResult(
-            scenario_name="Legacy SAP Static (Deadline+Volume)",
+            scenario_name=scenario_label,
             short_code="SAP Static",
             status="HEURISTIC",
             arrival_mode=arrival_mode,
@@ -454,8 +691,8 @@ def run_sap_static_baseline(
 
     return _run_greedy_two_stage_dispatcher(
         bundle=bundle,
-        sorted_orders=sorted_orders,
-        scenario_name="Legacy SAP Static (Deadline+Volume)",
+        sorted_orders=sap_work_orders,
+        scenario_name=scenario_label,
         short_code="SAP Static",
         po_predictions=po_predictions,
         arrival_mode=arrival_mode,

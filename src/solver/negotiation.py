@@ -30,8 +30,12 @@ from src.solver.cpsat_rescheduler import (
 )
 
 
-def _clone_bundle_with_orders(bundle: ODMDataBundle, orders_df: pd.DataFrame) -> ODMDataBundle:
-    """Return a shallow-isolated ODMDataBundle copy replacing only ``orders``."""
+def _clone_bundle_with_orders(
+    bundle: ODMDataBundle,
+    orders_df: pd.DataFrame,
+    shipments_df: pd.DataFrame | None = None,
+) -> ODMDataBundle:
+    """Return a shallow-isolated ODMDataBundle copy replacing ``orders`` (and optional ``shipments``)."""
     return ODMDataBundle(
         items=bundle.items,
         bom=bundle.bom,
@@ -43,13 +47,95 @@ def _clone_bundle_with_orders(bundle: ODMDataBundle, orders_df: pd.DataFrame) ->
         planning_start_date=bundle.planning_start_date,
         horizon_days=bundle.horizon_days,
         customers=bundle.customers,
-        shipments=bundle.shipments,
+        shipments=shipments_df if shipments_df is not None else bundle.shipments,
         line_calendar=bundle.line_calendar,
         production_plan=bundle.production_plan,
         material_plan_updates=bundle.material_plan_updates,
         changeover_cost_table=bundle.changeover_cost_table,
         cost_parameters=bundle.cost_parameters,
     )
+
+
+def apply_shipment_overrides(
+    shipments_df: pd.DataFrame | None,
+    weight_overrides: dict[str, float | dict[str, Any]] | None = None,
+    deadline_extensions: dict[str, int] | None = None,
+    strict_locks: set[str] | list[str] | dict[str, bool] | None = None,
+    *,
+    enforce_max_extension: bool = False,
+) -> tuple[pd.DataFrame | None, dict[str, float], dict[str, int], dict[str, bool]]:
+    """Apply non-mutating overrides directly to ``shipments_df`` keyed by ``shipment_id``, ``order_id``, or ``customer_id``."""
+    if shipments_df is None or shipments_df.empty:
+        return shipments_df, {}, {}, {}
+
+    sh = shipments_df.copy()
+    if "weight_multiplier" not in sh.columns:
+        sh["weight_multiplier"] = 1.0
+    if "strict_deadline_lock" not in sh.columns:
+        sh["strict_deadline_lock"] = False
+    if "extension_days" not in sh.columns:
+        sh["extension_days"] = 0
+
+    weight_overrides = weight_overrides or {}
+    deadline_extensions = deadline_extensions or {}
+    locked_ids: set[str] = set()
+    if isinstance(strict_locks, dict):
+        locked_ids = {str(k) for k, v in strict_locks.items() if bool(v)}
+    elif strict_locks is not None:
+        locked_ids = {str(k) for k in strict_locks}
+
+    app_w: dict[str, float] = {}
+    app_ext: dict[str, int] = {}
+    app_locks: dict[str, bool] = {}
+
+    for idx, row in sh.iterrows():
+        sid = str(row["shipment_id"])
+        oid = str(row["order_id"])
+        cid = str(row["customer_id"])
+
+        raw_w = weight_overrides.get(sid, weight_overrides.get(oid, weight_overrides.get(cid, None)))
+        mult_f = float(row.get("weight_multiplier", 1.0))
+        is_locked = bool(row.get("strict_deadline_lock", False))
+
+        if isinstance(raw_w, dict):
+            if "multiplier" in raw_w:
+                mult_f = max(0.1, float(raw_w["multiplier"]))
+            if bool(raw_w.get("strict_lock", False)):
+                is_locked = True
+        elif raw_w is not None:
+            mult_f = max(0.1, float(raw_w))
+
+        if sid in locked_ids or oid in locked_ids or cid in locked_ids:
+            is_locked = True
+
+        if is_locked:
+            mult_f = max(mult_f, 5.0)
+            sh.at[idx, "strict_deadline_lock"] = True
+            if "is_deadline_negotiable" in sh.columns:
+                sh.at[idx, "is_deadline_negotiable"] = False
+            app_locks[sid] = True
+
+        if mult_f != 1.0:
+            base_w = int(row.get("priority_weight", 5))
+            sh.at[idx, "priority_weight"] = max(1, int(round(base_w * mult_f)))
+            sh.at[idx, "weight_multiplier"] = round(mult_f, 4)
+            app_w[sid] = round(mult_f, 4)
+
+        ext_raw = deadline_extensions.get(sid, deadline_extensions.get(oid, deadline_extensions.get(cid, 0)))
+        ext_i = 0 if is_locked else int(ext_raw)
+        if ext_i != 0:
+            if enforce_max_extension:
+                max_ext = int(row.get("max_extension_days", 3))
+                ext_i = min(ext_i, max_ext)
+            ext_i = max(-5, min(5, ext_i))
+            if ext_i != 0:
+                for d_col in ("due_day", "etd_day", "etd_day_idx", "ready_by_day", "ready_by_day_idx"):
+                    if d_col in sh.columns:
+                        sh.at[idx, d_col] = max(0, int(row[d_col]) + ext_i)
+                sh.at[idx, "extension_days"] = int(row.get("extension_days", 0)) + ext_i
+                app_ext[sid] = ext_i
+
+    return sh, app_w, app_ext, app_locks
 
 
 def apply_negotiation_overrides(
@@ -287,6 +373,17 @@ def recommend_deadline_negotiations(
             "effective_assembly_due_day": eff_due,
             "projected_completion_day": proj_day,
             "max_extension_days": max_ext,
+            "bottleneck_shipment_ids": (
+                base_report.shipment_fulfillment_df.loc[
+                    (base_report.shipment_fulfillment_df["order_id"] == oid)
+                    & (~base_report.shipment_fulfillment_df["delivered_on_time"]),
+                    "shipment_id",
+                ]
+                .astype(str)
+                .tolist()
+                if not base_report.shipment_fulfillment_df.empty
+                else []
+            ),
         }
         if shortfall > 0:
             penalty_pool.append(entry)
@@ -300,8 +397,9 @@ def recommend_deadline_negotiations(
     penalty_pool.sort(key=lambda c: (-c["contract_penalty"], -c["shortfall_qty"], c["order_id"]))
     changeover_pool.sort(key=lambda c: (c["_chg_dist"], c["effective_assembly_due_day"], -c["qty"], c["order_id"]))
 
-    max_probe = max(top_k, 3)
+    max_probe = min(max(top_k, 1), 2) if H > 40 else max(top_k, 3)
     shortlist = (penalty_pool + changeover_pool)[:max_probe]
+    extra_est_pool = (penalty_pool + changeover_pool)[max_probe : max(top_k, max_probe)]
     if not shortlist:
         return []
 
@@ -477,10 +575,43 @@ def recommend_deadline_negotiations(
         return best_record
 
     if run_counterfactuals and len(shortlist) > 1:
-        with ThreadPoolExecutor(max_workers=min(3, len(shortlist))) as pool:
+        with ThreadPoolExecutor(max_workers=min(2 if H > 40 else 3, len(shortlist))) as pool:
             evaluated = list(pool.map(_evaluate_candidate, shortlist))
     else:
         evaluated = [_evaluate_candidate(c) for c in shortlist]
+
+    for extra_c in extra_est_pool:
+        b_ext = min(2, int(extra_c["max_extension_days"]))
+        est_sav = round(float(extra_c["contract_penalty"]) * min(1.0, b_ext / max(1, int(extra_c["max_extension_days"]))), 2)
+        evaluated.append(
+            {
+                "order_id": extra_c["order_id"],
+                "customer_id": extra_c["customer_id"],
+                "customer_tier": extra_c["customer_tier"],
+                "fg_id": extra_c["fg_id"],
+                "qty": extra_c["qty"],
+                "shortfall_qty": extra_c["shortfall_qty"],
+                "contract_penalty": extra_c["contract_penalty"],
+                "current_due_day": extra_c["current_due_day"],
+                "effective_assembly_due_day": extra_c["effective_assembly_due_day"],
+                "suggested_extension_days": int(b_ext),
+                "max_extension_days": extra_c["max_extension_days"],
+                "projected_cost_saving": est_sav,
+                "projected_cost_saving_est": est_sav,
+                "projected_changeover_saving": 0.0,
+                "projected_penalty_saving": est_sav,
+                "changeovers_avoided": 0,
+                "baseline_total_cost": round(base_total_cost, 2),
+                "counterfactual_total_cost": round(max(0.0, base_total_cost - est_sav), 2),
+                "counterfactual_otd_pct": float(base_report.kpi_summary["OTD_Pct"]),
+                "evaluation_method": "analytical_tardiness_estimate",
+                "rationale": (
+                    f"Order {extra_c['order_id']} ({extra_c['customer_id']}, {extra_c['fg_id']}) has "
+                    f"{extra_c['shortfall_qty']:,} late units; negotiating a +{b_ext}-day extension can avoid "
+                    f"up to ${est_sav:,.2f} in SLA tardiness penalty."
+                ),
+            }
+        )
 
     # Prefer strictly positive savings, while still surfacing top bottleneck orders if all are binding
     evaluated.sort(
@@ -520,8 +651,22 @@ def evaluate_negotiation_whatif(
         deadline_extensions=deadline_extensions,
         strict_locks=strict_locks,
     )
-    ov_bundle = _clone_bundle_with_orders(bundle, ov_orders)
-    H_ov = max(H_base, int(ov_orders["due_day"].max()) + 1)
+    ov_ships, ship_w, ship_ext, ship_locks = apply_shipment_overrides(
+        bundle.shipments,
+        weight_overrides=weight_overrides,
+        deadline_extensions=deadline_extensions,
+        strict_locks=strict_locks,
+    )
+    applied_w.update({k: v for k, v in ship_w.items() if k not in applied_w})
+    applied_ext.update({k: v for k, v in ship_ext.items() if k not in applied_ext})
+    applied_locks.update({k: v for k, v in ship_locks.items() if k not in applied_locks})
+    ov_bundle = _clone_bundle_with_orders(bundle, ov_orders, shipments_df=ov_ships)
+    max_ship_due = (
+        int(ov_ships["etd_day"].max()) + 1
+        if (ov_ships is not None and not ov_ships.empty and "etd_day" in ov_ships.columns)
+        else 0
+    )
+    H_ov = max(H_base, int(ov_orders["due_day"].max()) + 1, max_ship_due)
 
     raw_po = po_predictions if po_predictions is not None else bundle.po_arrivals
     realized_po = compute_effective_po_arrivals(
