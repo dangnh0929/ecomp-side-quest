@@ -2,6 +2,8 @@
 
 For the AI Lead, the Data Lead, and the Web Lead.
 
+- AI engineer: start with [context.md](../context.md). It has the full system context and how to connect the engine.
+
 - To install and start the app, read [RUN.md](RUN.md) first.
 
 - The words we use are in [GLOSSARY.md](../GLOSSARY.md).
@@ -12,16 +14,27 @@ For the AI Lead, the Data Lead, and the Web Lead.
 
 A contract is a fixed data shape that two sides agree on. The repo has two: one for the Excel input, one for the engine.
 
-| Path | What it is | Owner |
-| --- | --- | --- |
-| `data/scenarios` | One folder per scenario, with four workbooks | Data Lead |
-| `src/contract/inputs.py` | Input contract: turns workbooks into typed data | Data Lead + Web Lead |
-| `src/contract/reschedule.py` | Engine contract: the request and the result | AI Lead + Web Lead |
-| `src/engine.py` | Engine entry point | AI Lead |
-| `src/api` | Web API and the daily summary | Web Lead |
-| `frontend` | Planner web page | Web Lead |
+### Data Lead
 
-Change a shared contract file only when both owners agree. Change its tests in the same commit.
+- `data/scenarios`: one folder per scenario, with four workbooks.
+
+### AI Lead
+
+- `src/engine.py`: the engine entry point.
+
+### Web Lead
+
+- `src/api`: the web API and the daily summary.
+
+- `frontend`: the planner web page.
+
+### Shared
+
+- `src/contract/inputs.py`: the input contract. It turns the workbooks into typed data. Owned by the Data Lead and the Web Lead.
+
+- `src/contract/reschedule.py`: the engine contract. It holds the request and the result. Owned by the AI Lead and the Web Lead.
+
+Change a shared file only when both owners agree. Change its tests in the same commit.
 
 ## The web API
 

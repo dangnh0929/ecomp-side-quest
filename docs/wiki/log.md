@@ -61,3 +61,21 @@ Add new entries at the bottom. Never change old ones. Each entry heading holds t
 - Removed every bold and italic marker from all markdown files. Titles are headings only.
 
 - Added a blank line between list items so the raw files are easy to read.
+
+## [2026-12-19] ingest | Engine handoff context
+
+- Added context.md at the repo root: the full system context for the AI engineer.
+
+- Sources: src/contract, src/engine.py, src/api, and the ai_system branch (service.py, data2_loader.py, API_CONTRACT_V2.md).
+
+- Conflicts found:
+
+  1. The ai_system engine takes a day number and extra delay days. Our contract uses dates.
+
+  2. It returns schedules for one option only. Our contract needs runs for every option.
+
+  3. It reads the workbooks from disk and does not drop orders received after the current day. ADR 0003 needs the filtered Dataset.
+
+  4. It uses the changeover_cost and cost_parameters sheets, which the input contract does not load yet.
+
+- Removed the last table from docs/DEVELOPING.md.

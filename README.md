@@ -64,6 +64,7 @@ flowchart LR
 .
 ├── README.md                          # Project overview, architecture & quickstart guide
 ├── requirements.txt                   # Python dependencies for the .venv environment
+├── context.md                         # Full system context for the AI engineer: engine contract & how to connect it
 ├── pyproject.toml                     # Pytest settings for the whole repo
 ├── GLOSSARY.md                        # Shared domain terms used in code, tests and docs
 ├── app.py                             # 4-tab interactive Streamlit ERP / AI-APS web application

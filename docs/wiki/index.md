@@ -17,3 +17,5 @@ Project notes that the coding agent keeps up to date, using the method in [llm-w
 ## Elsewhere
 
 - Open questions for the team: [docs/DEVELOPING.md](../DEVELOPING.md#open-questions)
+
+- Full system context for the AI engineer: [context.md](../../context.md)
