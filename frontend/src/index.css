@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-canvas: #f5f7fa;
+  --color-surface: #ffffff;
+  --color-raised: #eceff4;
+  --color-ink: #111827;
+  --color-ink-2: #4b5565;
+  --color-ink-3: #6b7487;
+  --color-line: rgb(17 24 39 / 0.08);
+  --color-line-strong: rgb(17 24 39 / 0.14);
+
+  --color-accent: #1f4fd1;
+  --color-accent-hover: #1a43b3;
+  --color-accent-soft: #e8eefc;
+
+  --color-good: #15803d;
+  --color-warn: #b45309;
+  --color-bad: #c42b2b;
+  --color-bad-soft: #fbeaea;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.enter {
+  animation: rise 360ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation: none;
+  }
+}
