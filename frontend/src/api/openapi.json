@@ -1,0 +1,825 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TV ODM Rescheduling DSS",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Api Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenarios": {
+      "get": {
+        "summary": "List Scenarios",
+        "operationId": "list_scenarios_api_scenarios_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response List Scenarios Api Scenarios Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenarios/{scenario}/daily-summary": {
+      "get": {
+        "summary": "Daily Summary",
+        "operationId": "daily_summary_api_scenarios__scenario__daily_summary_get",
+        "parameters": [
+          {
+            "name": "scenario",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scenario"
+            }
+          },
+          {
+            "name": "current_day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailySummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/scenarios/{scenario}/reschedule": {
+      "post": {
+        "summary": "Reschedule",
+        "operationId": "reschedule_api_scenarios__scenario__reschedule_post",
+        "parameters": [
+          {
+            "name": "scenario",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scenario"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescheduleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescheduleResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DailySummary": {
+        "properties": {
+          "planning_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Planning Start Date"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "current_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Current Day"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/OrderView"
+            },
+            "type": "array",
+            "title": "Orders"
+          },
+          "orders_not_yet_received": {
+            "type": "integer",
+            "title": "Orders Not Yet Received"
+          },
+          "inbound_pos": {
+            "items": {
+              "$ref": "#/components/schemas/InboundPo"
+            },
+            "type": "array",
+            "title": "Inbound Pos"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineView"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "planning_start_date",
+          "horizon_days",
+          "current_day",
+          "orders",
+          "orders_not_yet_received",
+          "inbound_pos",
+          "lines"
+        ],
+        "title": "DailySummary"
+      },
+      "DeadlineExtension": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "extra_days": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Extra Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "extra_days"
+        ],
+        "title": "DeadlineExtension",
+        "description": "What if the customer grants extra days for this order: its ready-by day moves later."
+      },
+      "DelayOverride": {
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "title": "Po Id"
+          },
+          "new_eta_day": {
+            "type": "string",
+            "format": "date",
+            "title": "New Eta Day"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "po_id",
+          "new_eta_day"
+        ],
+        "title": "DelayOverride",
+        "description": "What if this PO arrives on new_eta_day instead of its latest known ETA."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "InboundPo": {
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "title": "Po Id"
+          },
+          "material_id": {
+            "type": "string",
+            "title": "Material Id"
+          },
+          "supplier_id": {
+            "type": "string",
+            "title": "Supplier Id"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "qty": {
+            "type": "integer",
+            "title": "Qty"
+          },
+          "planned_arrival_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Planned Arrival Day"
+          },
+          "eta_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Eta Day"
+          },
+          "delay_days": {
+            "type": "integer",
+            "title": "Delay Days"
+          },
+          "eta_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Reason"
+          },
+          "eta_reported_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Reported Day"
+          },
+          "affected_fg_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Fg Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "po_id",
+          "material_id",
+          "supplier_id",
+          "mode",
+          "status",
+          "qty",
+          "planned_arrival_day",
+          "eta_day",
+          "delay_days",
+          "eta_reason",
+          "eta_reported_day",
+          "affected_fg_ids"
+        ],
+        "title": "InboundPo"
+      },
+      "LineView": {
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "title": "Line Id"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "shifts": {
+            "type": "integer",
+            "title": "Shifts"
+          },
+          "headcount": {
+            "type": "integer",
+            "title": "Headcount"
+          },
+          "changeover_min": {
+            "type": "number",
+            "title": "Changeover Min"
+          },
+          "available_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Sec"
+          }
+        },
+        "type": "object",
+        "required": [
+          "line_id",
+          "stage",
+          "shifts",
+          "headcount",
+          "changeover_min",
+          "available_sec"
+        ],
+        "title": "LineView"
+      },
+      "OrderOutcome": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "completion_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Day",
+            "description": "Day the order's last unit is finished; null if not within the horizon."
+          },
+          "days_late": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Days Late",
+            "description": "Days past the ready-by day, after any deadline extension."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "completion_day",
+          "days_late"
+        ],
+        "title": "OrderOutcome"
+      },
+      "OrderView": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "title": "Customer Id"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment"
+          },
+          "fg_id": {
+            "type": "string",
+            "title": "Fg Id"
+          },
+          "qty": {
+            "type": "integer",
+            "title": "Qty"
+          },
+          "order_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Order Day"
+          },
+          "etd_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Etd Day"
+          },
+          "ready_by_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Ready By Day"
+          },
+          "priority_class": {
+            "type": "integer",
+            "title": "Priority Class"
+          },
+          "pre_ship_test_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Ship Test Days"
+          },
+          "customs_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customs Days"
+          },
+          "penalty_usd_unit_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Penalty Usd Unit Day"
+          },
+          "shipment_count": {
+            "type": "integer",
+            "title": "Shipment Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "customer_id",
+          "segment",
+          "fg_id",
+          "qty",
+          "order_day",
+          "etd_day",
+          "ready_by_day",
+          "priority_class",
+          "pre_ship_test_days",
+          "customs_days",
+          "penalty_usd_unit_day",
+          "shipment_count"
+        ],
+        "title": "OrderView"
+      },
+      "PlanKpis": {
+        "properties": {
+          "total_cost": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Cost"
+          },
+          "changeover_cost": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Changeover Cost"
+          },
+          "late_penalty_cost": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Late Penalty Cost"
+          },
+          "holding_cost": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Holding Cost"
+          },
+          "changeover_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Changeover Count"
+          },
+          "on_time_rate": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "On Time Rate",
+            "description": "Share of orders finished by their ready-by day."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total_cost",
+          "changeover_cost",
+          "late_penalty_cost",
+          "holding_cost",
+          "changeover_count",
+          "on_time_rate"
+        ],
+        "title": "PlanKpis"
+      },
+      "PlanOption": {
+        "properties": {
+          "option_id": {
+            "type": "string",
+            "title": "Option Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "is_baseline": {
+            "type": "boolean",
+            "title": "Is Baseline",
+            "description": "True for the legacy SAP baseline plan.",
+            "default": false
+          },
+          "kpis": {
+            "$ref": "#/components/schemas/PlanKpis"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ProductionRun"
+            },
+            "type": "array",
+            "title": "Runs"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/OrderOutcome"
+            },
+            "type": "array",
+            "title": "Orders"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "option_id",
+          "label",
+          "kpis",
+          "runs",
+          "orders"
+        ],
+        "title": "PlanOption"
+      },
+      "ProductionRun": {
+        "properties": {
+          "line_id": {
+            "type": "string",
+            "title": "Line Id"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "qty": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Qty"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "changeover": {
+            "type": "boolean",
+            "title": "Changeover",
+            "description": "True when the line switches to this item right before this run.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "line_id",
+          "day",
+          "item_id",
+          "qty"
+        ],
+        "title": "ProductionRun",
+        "description": "A quantity of one item made on one line on one day. A line's runs on one day are listed in production order."
+      },
+      "RescheduleRequest": {
+        "properties": {
+          "current_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Current Day"
+          },
+          "delay_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/DelayOverride"
+            },
+            "type": "array",
+            "title": "Delay Overrides",
+            "default": []
+          },
+          "deadline_extensions": {
+            "items": {
+              "$ref": "#/components/schemas/DeadlineExtension"
+            },
+            "type": "array",
+            "title": "Deadline Extensions",
+            "default": []
+          },
+          "weight_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/WeightOverride"
+            },
+            "type": "array",
+            "title": "Weight Overrides",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_day"
+        ],
+        "title": "RescheduleRequest"
+      },
+      "RescheduleResult": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "description": "Unit of every cost figure, such as USD."
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PlanOption"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Options"
+          },
+          "recommended_option_id": {
+            "type": "string",
+            "title": "Recommended Option Id"
+          },
+          "explanation_text": {
+            "type": "string",
+            "title": "Explanation Text"
+          },
+          "solver_runtime_sec": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Solver Runtime Sec"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "currency",
+          "options",
+          "recommended_option_id",
+          "explanation_text",
+          "solver_runtime_sec"
+        ],
+        "title": "RescheduleResult"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WeightOverride": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "multiplier": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Multiplier",
+            "description": "1 leaves the order's priority unchanged."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "multiplier"
+        ],
+        "title": "WeightOverride",
+        "description": "Scale this order's priority in the engine's objective."
+      }
+    }
+  }
+}

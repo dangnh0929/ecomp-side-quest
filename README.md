@@ -64,14 +64,26 @@ flowchart LR
 .
 ├── README.md                          # Project overview, architecture & quickstart guide
 ├── requirements.txt                   # Python dependencies for the .venv environment
+├── context.md                         # Full system context for the AI engineer: engine contract & how to connect it
+├── pyproject.toml                     # Pytest settings for the whole repo
+├── GLOSSARY.md                        # Shared domain terms used in code, tests and docs
 ├── app.py                             # 4-tab interactive Streamlit ERP / AI-APS web application
 ├── docs/
 │   ├── drafts.md                      # Initial ideation notes (Q1-Q7, preserved in Vietnamese)
 │   ├── drafts_2.md                    # Competition criteria audit, Research Gap & dataset review
 │   ├── PLANNING.md                    # Master execution roadmap & checklist tracker
-│   └── theory_v0.1.md                 # Full mathematical formulation, notation & KPI equations
+│   ├── theory_v0.1.md                 # Full mathematical formulation, notation & KPI equations
+│   ├── RUN.md                         # Planner web app: install, run and manual test checklist
+│   ├── DEVELOPING.md                  # Planner web app: web API, engine contract, open questions
+│   ├── adr/                           # Design decision records for the planner web app
+│   └── wiki/                          # Planner web app notes: design, day rules, dataset facts
+├── frontend/                          # Planner web app page (React, Vite, TypeScript, Tailwind)
+├── tools/
+│   └── verify.sh                      # Runs every backend and frontend check
 ├── data/
 │   ├── raw/                           # Git-ignored staging dir for external open datasets (.gitkeep)
+│   ├── scenarios/
+│   │   └── example/                   # The 4 Excel input workbooks the planner web app reads
 │   └── odm_tv_v1/                     # Canonical 6-table CSV benchmark suite (tracked in Git)
 │       ├── items.csv
 │       ├── bom.csv
@@ -80,6 +92,11 @@ flowchart LR
 │       ├── po_arrivals.csv
 │       └── supplier_history.csv
 ├── src/
+│   ├── api/                           # Planner web app backend (FastAPI)
+│   ├── contract/
+│   │   ├── inputs.py                  # Input contract: loads and checks the 4 Excel workbooks
+│   │   └── reschedule.py              # Engine contract: reschedule request and result
+│   ├── engine.py                      # Engine entry point that the planner web app calls
 │   ├── data_gen/
 │   │   └── build_odm_dataset.py       # Reproducible dataset generator & empirical calibration hook
 │   ├── ml/
@@ -92,7 +109,11 @@ flowchart LR
 │   └── explain/
 │       └── trade_off_narrator.py      # Deterministic offline executive trade-off narrator
 ├── tests/
-│   └── test_feasibility.py            # Pytest suite verifying BOM conservation, yield & bounds
+│   ├── test_feasibility.py            # Pytest suite verifying BOM conservation, yield & bounds
+│   ├── test_inputs.py                 # Input contract tests
+│   ├── test_api.py                    # Web API tests
+│   ├── test_engine_contract.py        # Checks the AI engine against the engine contract
+│   └── test_openapi_snapshot.py       # Keeps the frontend's API types in step with the backend
 └── report/                            # Figures, UI screenshots & <=30-page submission artifacts
 ```
 
@@ -154,6 +175,24 @@ The web interface opens with four integrated decision-support tabs:
 2. **AI Supplier Delay Risk Radar:** Out-of-sample Pinball Loss & empirical coverage metrics, feature importance chart, and `Planned vs. P50 / P80 / P90` PO arrival uncertainty windows.
 3. **Baseline & 3 Trade-Off Schedules:** Executive KPI comparison across all 3 Baselines and Options A/B/C, interactive Two-Stage `SF`/`FG` Gantt charts, ODM Tier OTD% breakdown, and one-click CSV export of released `MES` Work Orders.
 4. **Disruption What-If Simulator:** Live ASN delay shock simulator (e.g., `DRV_IC` delayed by `+4` days at rescheduling day $t_0 = 2$) with side-by-side *Stalled Pre-Shock vs. Rescheduled* Gantt comparison and deterministic executive briefing.
+
+### 5.5. Launch the Planner Web App (FastAPI + React)
+
+The planner web app reads the 4 Excel workbooks in data/scenarios. It needs Node.js 22.13 or later (or 24 or later) on top of the Python setup in 5.1.
+
+Install the page packages once:
+
+    npm --prefix frontend ci
+
+Start the backend in one terminal:
+
+    .\.venv\Scripts\python.exe -m uvicorn src.api.main:app --reload --reload-dir src
+
+Start the page in a second terminal:
+
+    npm --prefix frontend run dev
+
+Then open http://localhost:5173. The full guide and a manual test checklist are in docs/RUN.md. The web API and the engine contract for the AI and Data Leads are in docs/DEVELOPING.md.
 
 ---
 
