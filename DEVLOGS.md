@@ -49,8 +49,19 @@ Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concret
 
 ## 3. Chronological Development History
 
+### `[2026-12-20]` — Unified `main` Integration (`ai_system` + `web_app_system`) & Live `src/engine.py` Adapter
+- **Branch / Commit:** `main` *(merges `ai_system` `0d95642` + `web_app_system` `e9d51d5`, plus live `src/engine.py` adapter)*
+- **Files Touched:** `requirements.txt` *(resolved `openpyxl` merge conflict)*, `src/engine.py` *(replaced `EngineNotConnected` stub with live AI-APS v2.1 adapter)*, `tests/test_api.py` *(isolated 501 `EngineNotConnected` test with `use_engine` mock)*, `tests/test_engine_adapter_e2e.py` *(new multi-day & live FastAPI E2E suite)*, `DEVLOGS.md`
+- **What Changed:**
+  - **Clean Branch Integration on `main`:** Pulled `origin/web_app_system` and merged both `ai_system` (`3128b61`) and `web_app_system` (`8822c78`) into `main`, resolving the single overlap in `requirements.txt` while keeping all pinned FastAPI/Pydantic/Uvicorn/OpenPyXL/httpx2 and OR-Tools/AI dependencies.
+  - **Live ADR 0003-Compliant Engine Adapter (`src/engine.py`):** Implemented `dataset_to_odm_bundle()` and `run_daily_reschedule(dataset, request) -> RescheduleResult` operating purely on the in-memory `Dataset.known_on(current_day)` payload (zero disk reads), scoping `production_plan` to known order demand per FG SKU on early days for apples-to-apples SAP Baseline comparison, mapping exact-date `DelayOverride`s, `DeadlineExtension`s, and `WeightOverride`s, solving all 3 CP-SAT options concurrently alongside the `Original SAP Production Plan` (`is_baseline=True`), computing per-option Gantt runs with changeover flags and shipment-rolled-up `OrderOutcome`s, and emitting plain-text (zero-Markdown) deterministic explanations.
+- **Verification:**
+  - `pytest tests/test_engine_contract.py tests/test_api.py tests/test_inputs.py tests/test_openapi_snapshot.py -v`: **70 passed, 0 skipped** (`20.57s`) — `test_engine_contract.py` `[no-overrides]` and `[with-overrides]` now pass live within `<= 15s`.
+  - `pytest tests/test_engine_adapter_e2e.py -v`: **5 passed** (`28.68s`) across Day 0 (`5` orders), Day 5 (`30` orders), Day 7 (`40` orders), Day 83 (last horizon day), and live FastAPI `POST /api/scenarios/example/reschedule` verifying `Option B` cost `<=` SAP baseline.
+  - AI System suite (`7` files): **33 passed** (`172.64s`). Combined unified `main` coverage: **108 passed, 0 skipped, 0 failed**.
+
 ### `[2026-12-20]` — Data Contract v2.1 Finalization (M1 Business Rules Alignment) & Re-Frozen Master Experimental Tables
-- **Branch / Commit:** `ai_system` *(builds on Day 5 baseline; uncommitted — ready for review/commit)*
+- **Branch / Commit:** `ai_system` (`0d95642`)
 - **Files Touched:** `src/solver/data2_loader.py`, `src/solver/cpsat_rescheduler.py`, `src/solver/baselines.py`, `src/kpi/evaluator.py`, `src/solver/negotiation.py`, `src/solver/service.py`, `src/kpi/run_benchmarks.py`, `tests/test_v21_data_contract_alignment.py` *(new)*, `docs/contracts/API_CONTRACT_V2.md`, `docs/contracts/sample_daily_summary_data2.json`, `docs/contracts/sample_reschedule_data2.json`, `docs/contracts/sample_reschedule_v1.json`, `report/tables/*.csv`, `report/tables/headline_summary.json`, `report/tables/HEADLINE_RESULTS.md`, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
 - **What Changed:**
   - **Split 4-Workbook Loader & Dynamic Rule Parameters (`data2_loader.py`, `service.py`):** Enabled decoupled loading of 1 stable `input_context.xlsx` alongside 3 daily/weekly updated operational workbooks (`input_orders.xlsx`, `input_production.xlsx`, `input_materials.xlsx`) with per-file mtime cache invalidation, dynamic `cost_parameters` parsing (`fx_vnd_per_usd`, `sf_holding_usd_day`, `fg_holding_usd_day`, `max_extension_days`, priority class weights, `economic_changeover_cost_usd`), and inactive/closed PO deduplication (`received`, `closed`, `cancelled` / `đã nhập kho`, `đã hủy`).

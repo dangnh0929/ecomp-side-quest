@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app, engine, scenarios_dir
-from src.contract.reschedule import DeadlineExtension, DelayOverride, PlanKpis, PlanOption, RescheduleRequest, RescheduleResult, WeightOverride
+from src.contract.reschedule import DeadlineExtension, DelayOverride, EngineNotConnected, PlanKpis, PlanOption, RescheduleRequest, RescheduleResult, WeightOverride
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "data" / "scenarios" / "example"
 KPIS = {
@@ -239,6 +239,10 @@ def test_engine_may_return_the_typed_result(client):
 
 
 def test_unimplemented_engine_answers_not_implemented(client):
+    def unimplemented(dataset, request):
+        raise EngineNotConnected("the AI engine is not connected yet: implement run_daily_reschedule in src/engine.py")
+
+    use_engine(unimplemented)
     response = reschedule(client)
 
     assert response.status_code == 501
