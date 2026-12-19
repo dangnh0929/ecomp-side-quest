@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pandas as pd
 import pytest
 
-from src.explain.trade_off_narrator import generate_tradeoff_narrative
+from src.explain.trade_off_narrator import (
+    detect_order_swaps,
+    generate_tradeoff_narrative,
+    generate_v2_explanation_bullets,
+)
 from src.kpi.evaluator import build_comparison_table, evaluate_schedule
 from src.ml.delay_predictor import QuantileDelayPredictor
-from src.solver.baselines import run_all_baselines
+from src.solver.baselines import run_all_baselines, run_sap_static_baseline
 from src.solver.cpsat_rescheduler import (
     ODMDataBundle,
     SCENARIO_PRESETS,
@@ -16,9 +22,11 @@ from src.solver.cpsat_rescheduler import (
     build_item_disruption_map,
     compute_effective_po_arrivals,
     load_odm_bundle,
+    select_auto_lot_size,
     solve_cpsat_schedule,
     solve_three_tradeoff_options,
 )
+from src.solver.negotiation import apply_negotiation_overrides
 
 
 @pytest.fixture(scope="module")
@@ -100,7 +108,7 @@ def _assert_physical_feasibility(result: ScheduleResult, bundle: ODMDataBundle) 
 
 
 def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
-    assert list(bundle.items.columns) == [
+    assert {
         "item_id",
         "name",
         "type",
@@ -108,16 +116,21 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "yield_pct",
         "transfer_lag",
         "unit_holding_cost",
-    ]
+        "size_inch",
+        "sec_per_unit",
+    }.issubset(bundle.items.columns)
     assert list(bundle.bom.columns) == ["parent_id", "child_id", "qty_per"]
-    assert list(bundle.lines.columns) == [
+    assert {
         "line_id",
         "stage",
         "capacity_per_day",
         "changeover_loss_units",
         "daily_operating_cost",
-    ]
-    assert list(bundle.orders.columns) == [
+        "changeover_cost",
+        "changeover_min",
+        "supported_sizes",
+    }.issubset(bundle.lines.columns)
+    assert {
         "order_id",
         "customer_id",
         "customer_tier",
@@ -127,8 +140,14 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "priority_weight",
         "late_penalty_per_unit",
         "min_fill_rate",
-    ]
-    assert list(bundle.po_arrivals.columns) == [
+        "testing_lead_days",
+        "customs_lead_days",
+        "is_deadline_negotiable",
+        "max_extension_days",
+        "etd_day",
+        "ready_by_day",
+    }.issubset(bundle.orders.columns)
+    assert {
         "po_id",
         "item_id",
         "supplier_id",
@@ -137,8 +156,20 @@ def test_canonical_schema_and_counts(bundle: ODMDataBundle) -> None:
         "shipping_mode",
         "distance_km",
         "port_congestion_idx",
-    ]
+        "reported_delay_days",
+        "delay_reason",
+        "reported_by_dept",
+    }.issubset(bundle.po_arrivals.columns)
     assert {"scheduled_days", "actual_days", "delay_days"}.issubset(bundle.supplier_history.columns)
+
+    # Verify v2.0 safe fallback defaults on legacy v0.1 CSVs
+    assert (bundle.orders["testing_lead_days"] == 0).all()
+    assert (bundle.orders["customs_lead_days"] == 0).all()
+    assert (bundle.orders["is_deadline_negotiable"] == True).all()
+    assert (bundle.orders["max_extension_days"] == 3).all()
+    assert (bundle.lines["changeover_cost"] == 17000.0).all()
+    assert (bundle.po_arrivals["reported_delay_days"] == 0).all()
+    assert (bundle.po_arrivals["delay_reason"] == "None").all()
 
     assert len(bundle.lines[bundle.lines["stage"] == "SF"]) == 2
     assert len(bundle.lines[bundle.lines["stage"] == "FG"]) == 3
@@ -256,6 +287,93 @@ def test_dynamic_rescheduling_frozen_window_and_narrator(bundle: ODMDataBundle, 
     narrative = generate_tradeoff_narrative(comp_df, disruption_context="DRV_IC delayed by +4 days at Day 2")
     assert "Option B" in narrative
     assert "DRV_IC" in narrative
+
+
+def test_v2_lot_scaling_7day_buffer_17000_cost_and_negotiation_overrides(bundle: ODMDataBundle) -> None:
+    """Verify v2.0 lot-scaling conservation, 7-day testing buffer, $17,000 changeover accounting, and overrides."""
+    # 1. Lot-scaling conservation on v1 bundle forced to lot_size=20
+    w_b = replace(SCENARIO_PRESETS["Option B"], arrival_mode="planned")
+    res_lot = solve_cpsat_schedule(
+        bundle=bundle,
+        weights=w_b,
+        horizon_days=bundle.horizon_days,
+        lot_size=20,
+        max_time_in_seconds=4.0,
+    )
+    _assert_physical_feasibility(res_lot, bundle)
+    assert res_lot.lot_size == 20
+    assert (res_lot.schedule_df["start_qty"] % 20 == 0).all()
+
+    # 2. 7-day pre-shipment QC testing buffer + $17,000 changeover cost accounting + Legacy SAP comparison
+    buf_orders = bundle.orders.copy()
+    buf_orders.loc[buf_orders["customer_tier"] == "VIP", "testing_lead_days"] = 7
+    buf_orders["ready_by_day"] = (
+        buf_orders["etd_day"] - buf_orders["testing_lead_days"] - buf_orders["customs_lead_days"]
+    ).clip(lower=0)
+    buf_bundle = ODMDataBundle(
+        items=bundle.items,
+        bom=bundle.bom,
+        lines=bundle.lines,
+        orders=buf_orders,
+        po_arrivals=bundle.po_arrivals,
+        supplier_history=bundle.supplier_history,
+        horizon_days=bundle.horizon_days,
+    )
+    sap_res = run_sap_static_baseline(buf_bundle, arrival_mode="planned", horizon_days=buf_bundle.horizon_days)
+    _assert_physical_feasibility(sap_res, buf_bundle)
+    sap_rep = evaluate_schedule(sap_res, buf_bundle)
+
+    ai_res = solve_cpsat_schedule(buf_bundle, weights=w_b, horizon_days=buf_bundle.horizon_days, max_time_in_seconds=4.0)
+    _assert_physical_feasibility(ai_res, buf_bundle)
+    ai_rep = evaluate_schedule(
+        ai_res,
+        buf_bundle,
+        baseline_schedule_df=sap_res.schedule_df,
+        sap_total_cost_usd=float(sap_rep.kpi_summary["Total_Disruption_Cost_USD"]),
+    )
+
+    # Confirm 7-day buffer reflected in effective_assembly_due_day and $17,000 switch pricing
+    vip_rows = ai_rep.order_fulfillment_df[ai_rep.order_fulfillment_df["customer_tier"] == "VIP"]
+    assert (vip_rows["testing_lead_days"] == 7).all()
+    assert (
+        vip_rows["effective_assembly_due_day"]
+        == (vip_rows["raw_delivery_due_day"] - 7).clip(lower=0)
+    ).all()
+    assert abs(
+        float(ai_rep.kpi_summary["Changeover_Cost_USD"])
+        - 17000.0 * int(ai_rep.kpi_summary["Total_Changeovers"])
+    ) < 1e-6
+
+    # 3. Negotiation override mechanics (weight boost, strict_lock blocking extension, +2d extension)
+    oid_1 = str(buf_orders["order_id"].iloc[0])
+    oid_2 = str(buf_orders["order_id"].iloc[1])
+    orig_due_2 = int(buf_orders.loc[buf_orders["order_id"] == oid_2, "due_day"].iloc[0])
+    ov_orders, app_w, app_ext, app_locks = apply_negotiation_overrides(
+        buf_orders,
+        weight_overrides={oid_1: 5.0},
+        strict_locks=[oid_1],
+        deadline_extensions={oid_1: 3, oid_2: 2},
+    )
+    assert app_locks == {oid_1: True}
+    assert app_w[oid_1] == 5.0
+    assert oid_1 not in app_ext
+    assert app_ext[oid_2] == 2
+    assert int(ov_orders.loc[ov_orders["order_id"] == oid_2, "due_day"].iloc[0]) == orig_due_2 + 2
+
+    # 4. Deterministic Swap Narrator v2 outputs all 4 structured executive bullets
+    swaps = detect_order_swaps(ai_rep.executed_schedule_df, sap_rep.executed_schedule_df, buf_bundle, t0=0)
+    comp_df = build_comparison_table([sap_rep, ai_rep])
+    bullets = generate_v2_explanation_bullets(
+        comp_df,
+        selected_option="Option B",
+        baseline_code="SAP Static",
+        swap_analysis=swaps,
+    )
+    assert len(bullets) == 4
+    assert bullets[0].startswith("Trigger:")
+    assert bullets[1].startswith("Action:")
+    assert bullets[2].startswith("Cost Impact")
+    assert bullets[3].startswith("Negotiation Advice:")
 
 
 def test_streamlit_app_all_tabs_no_uncaught_exceptions() -> None:
