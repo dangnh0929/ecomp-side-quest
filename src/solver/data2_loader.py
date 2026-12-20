@@ -118,13 +118,24 @@ DEFAULT_CHANGEOVER_MIN: int = 40
 DEFAULT_SUPPORTED_SIZES: str = "43,50,55,65"
 
 
+FALLBACK_SCENARIO_DIR = Path("data") / "scenarios" / "example"
+
+
+def _resolve_base_data2_dir(data_dir: str | Path | None) -> Path:
+    """Resolve ``data_dir``, falling back to tracked ``data/scenarios/example`` on fresh clones."""
+    base = Path(data_dir) if data_dir is not None else Path("data_2")
+    if base == Path("data_2") and not base.is_dir() and FALLBACK_SCENARIO_DIR.is_dir():
+        return FALLBACK_SCENARIO_DIR
+    return base
+
+
 def is_data2_excel_dir(
     data_dir: str | Path,
     *,
     context_path: str | Path | None = None,
 ) -> bool:
     """Return True if ``data_dir`` provides the 4 ``data_2`` workbooks (or 3 operational + context)."""
-    base = Path(data_dir)
+    base = _resolve_base_data2_dir(data_dir)
     if not base.is_dir():
         return False
     if all((base / fname).is_file() for fname in DATA2_REQUIRED_FILES):
@@ -134,8 +145,10 @@ def is_data2_excel_dir(
         return False
     if context_path is not None and Path(context_path).is_file():
         return True
-    default_ctx = Path("data_2") / DATA2_CONTEXT_FILE
-    return default_ctx.is_file()
+    for candidate_ctx in (Path("data_2") / DATA2_CONTEXT_FILE, FALLBACK_SCENARIO_DIR / DATA2_CONTEXT_FILE):
+        if candidate_ctx.is_file():
+            return True
+    return False
 
 
 def resolve_data2_workbook_paths(
@@ -151,15 +164,18 @@ def resolve_data2_workbook_paths(
     Supports either a single directory holding all 4 files OR decoupled stable ``input_context.xlsx``
     paired with daily/weekly updated operational workbooks.
     """
-    base = Path(data_dir) if data_dir is not None else Path("data_2")
+    base = _resolve_base_data2_dir(data_dir)
 
     if context_path is not None:
         ctx_p = Path(context_path)
     elif (base / DATA2_CONTEXT_FILE).is_file():
         ctx_p = base / DATA2_CONTEXT_FILE
+    elif (Path("data_2") / DATA2_CONTEXT_FILE).is_file():
+        ctx_p = Path("data_2") / DATA2_CONTEXT_FILE
+    elif (FALLBACK_SCENARIO_DIR / DATA2_CONTEXT_FILE).is_file():
+        ctx_p = FALLBACK_SCENARIO_DIR / DATA2_CONTEXT_FILE
     else:
-        fallback_ctx = Path("data_2") / DATA2_CONTEXT_FILE
-        ctx_p = fallback_ctx if fallback_ctx.is_file() else (base / DATA2_CONTEXT_FILE)
+        ctx_p = base / DATA2_CONTEXT_FILE
 
     ord_p = Path(orders_path) if orders_path is not None else (base / "input_orders.xlsx")
     prd_p = Path(production_path) if production_path is not None else (base / "input_production.xlsx")

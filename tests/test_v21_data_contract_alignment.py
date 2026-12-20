@@ -35,12 +35,13 @@ from src.solver.service import get_daily_summary, run_daily_reschedule
 
 def test_split_context_and_operational_workbooks_plus_closed_po_dedup(tmp_path: Path) -> None:
     """Operational directory with only 3 daily/weekly workbooks resolves stable input_context.xlsx cleanly."""
+    src_dir = Path("data_2") if Path("data_2").is_dir() else Path("data/scenarios/example")
     op_dir = tmp_path / "daily_snapshot_day5"
     op_dir.mkdir(parents=True, exist_ok=True)
     for fname in ("input_orders.xlsx", "input_production.xlsx", "input_materials.xlsx"):
-        shutil.copy2(Path("data_2") / fname, op_dir / fname)
+        shutil.copy2(src_dir / fname, op_dir / fname)
 
-    ctx_file = Path("data_2") / "input_context.xlsx"
+    ctx_file = src_dir / "input_context.xlsx"
     assert is_data2_excel_dir(op_dir, context_path=ctx_file)
 
     bundle = load_odm_bundle(op_dir, context_path=ctx_file)

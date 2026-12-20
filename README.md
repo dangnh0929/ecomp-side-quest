@@ -140,59 +140,169 @@ All canonical inputs reside in `data/odm_tv_v1/`:
 
 ---
 
-## 5. Quickstart & Reproduction Guide (Windows PowerShell)
+## 5. Quickstart & Reproduction Guide (From Scratch)
 
-> **Environment Note:** If your shell initializes inside `conda (base)` by default, **always run `conda deactivate` first** before creating or invoking `.venv` to prevent Python `PATH` collisions.
+This section takes you from a clean machine (no Git, Python, or Node.js installed) to running the full **Planner Web App (FastAPI + React) + Connected AI-APS Engine** and verifying all automated tests. For an extended UI test checklist, see [`docs/RUN.md`](docs/RUN.md).
 
-### 5.1. Create Virtual Environment & Install Dependencies
+### 5.1. Install Required Toolchains (`Git`, `Python`, `Node.js`)
+
+| Tool | Required Version | Official Download |
+| :--- | :--- | :--- |
+| **Git** | `>= 2.40` *(includes Git Bash on Windows)* | https://git-scm.com/downloads |
+| **Python** | `3.12` – `3.14` *(tick **"Add python.exe to PATH"** on Windows)* | https://www.python.org/downloads/ |
+| **Node.js (+ npm)** | `22.13+` (LTS) or `24+` *(**avoid Node 23**)* | https://nodejs.org/ |
+
+**Option A — Quick CLI Install (Windows `winget` in PowerShell):**
 ```powershell
-conda deactivate
+winget install --id Git.Git -e
+winget install --id Python.Python.3.12 -e
+winget install --id OpenJS.NodeJS.LTS -e
+```
+*(Close and reopen PowerShell after installing so `PATH` reloads.)*
+
+**Option B — Quick CLI Install (macOS Homebrew):**
+```bash
+brew install git python@3.12 node@22
+```
+
+**Option C — Quick CLI Install (Ubuntu / Debian Linux):**
+```bash
+sudo apt update && sudo apt install -y git python3 python3-venv python3-pip curl
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs
+```
+
+**Verify all toolchain versions before continuing:**
+```powershell
+git --version        # Expected: git version 2.4x+
+python --version     # Expected: Python 3.12.x - 3.14.x (use `python3 --version` on macOS/Linux)
+node --version       # Expected: v22.13+ or v24.x+ (do NOT use v23.x)
+npm --version        # Expected: 10.x+
+```
+
+---
+
+### 5.2. Clone the Repository & Navigate to the Project Root
+
+```powershell
+# 1. Move to the folder where you want to store the project (example: Documents)
+cd ~\Documents
+
+# 2. Clone the repository from GitHub
+git clone https://github.com/dangnh0929/ecomp-side-quest.git
+
+# 3. Enter the project root directory (every command below runs from here)
+cd ecomp-side-quest
+
+# 4. Confirm you are on the latest `main` branch
+git status
+```
+
+> **Conda Users Only:** If your terminal prompt starts with `(base)`, run `conda deactivate` in every new terminal before running `.venv` commands so Conda does not shadow the project's virtual environment. *(If you do not have Conda installed, skip `conda deactivate`.)*
+
+---
+
+### 5.3. One-Time Dependency Setup (Python `.venv` + Frontend `npm`)
+
+**Windows (PowerShell):**
+```powershell
+# Create isolated Python virtual environment in `.venv`
 python -m venv .venv
+
+# Upgrade pip and install all AI Engine + FastAPI backend packages
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Install React/Vite frontend packages cleanly from lockfile
+cd frontend
+npm ci
+cd ..
 ```
 
-### 5.2. (Re)Generate the Canonical `data/odm_tv_v1/` Dataset
+**macOS / Linux (bash / zsh):**
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+npm --prefix frontend ci
+```
+
+*(You do not need to run `Activate.ps1` or change PowerShell execution policies—invoking `.\.venv\Scripts\python.exe` directly works everywhere.)*
+
+---
+
+### 5.4. Launch the Planner Web App + AI Engine (FastAPI + React)
+
+The app reads the 4 official Excel workbooks under `data/scenarios/example/` and connects live to the two-stage CP-SAT AI engine via `src/engine.py`. Keep **two separate terminals** open at the repository root (`cd path\to\ecomp-side-quest`):
+
+**Terminal 1 — Start the FastAPI Backend + AI Engine (port `8000`):**
 ```powershell
-conda deactivate
+# Windows PowerShell (from repo root)
+.\.venv\Scripts\python.exe -m uvicorn src.api.main:app --reload --reload-dir src
+```
+*(macOS / Linux: `.venv/bin/python -m uvicorn src.api.main:app --reload --reload-dir src`)*  
+Wait for `Uvicorn running on http://127.0.0.1:8000`. Quick check: open http://127.0.0.1:8000/api/scenarios in your browser — you should see `["example"]`.
+
+**Terminal 2 — Start the React Frontend (port `5173`):**
+```powershell
+# From repo root (Windows, macOS, or Linux)
+cd frontend
+npm run dev
+```
+*(Or without changing directories: `npm --prefix frontend run dev`.)*
+
+**Open the App:** Go to **http://localhost:5173** *(type `localhost`, not `127.0.0.1`, on Windows)*.
+- **Daily feed:** Received orders, active PO delay alerts, and daily line capacity lamps (`SF_L1`–`FG_L3`).
+- **Gantt board:** Press **Run AI reschedule** to solve and inspect all 4 plans (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, and `SAP production plan` [Baseline]).
+- **Negotiation:** Test interactive what-if overrides (`Material delay`, `Deadline extension`, `Priority weight`).
+- **Cost report:** Stacked cost breakdown (`Changeover` + `Late penalty` + `Holding`), savings vs. SAP baseline, and plain-text AI explanation.
+
+Press `Ctrl+C` in each terminal to stop the servers.
+
+---
+
+### 5.5. Run Automated Tests & Benchmarks
+
+From the repository root (`ecomp-side-quest`):
+
+```powershell
+# 1. Validate the 4 Excel input workbooks against the input contract
+.\.venv\Scripts\python.exe -m src.contract.inputs data/scenarios/example
+
+# 2. Run the full Python test suite (AI Engine + Web API + Input/Engine Contracts: 108 tests)
+.\.venv\Scripts\python.exe -m pytest -v
+
+# 3. Run frontend type-check, OpenAPI schema sync check, lint, Vitest unit tests, and production build
+npm --prefix frontend run check
+
+# 4. (Optional) Regenerate frozen Day 5 benchmark tables under report/tables/
+.\.venv\Scripts\python.exe -m src.kpi.run_benchmarks
+```
+
+**One-Command Full Verification (Git Bash on Windows, or macOS/Linux terminal):**
+```bash
+bash tools/verify.sh
+```
+
+---
+
+### 5.6. Common Troubleshooting
+
+- **`'conda' is not recognized`:** Your PC does not use Conda—skip `conda deactivate`.
+- **`WinError 4551` when loading `ortools` on Windows:** Windows Smart App Control may block unsigned native solver DLLs; run on a machine where Smart App Control is off or use WSL2/Linux/macOS.
+- **`127.0.0.1:5173` does not open on Windows:** Use `http://localhost:5173` instead.
+- **`Port 8000 is already in use`:** Stop any leftover `uvicorn` process (`Ctrl+C`) and restart; the frontend proxies API requests to port `8000`.
+- **Full manual checklist & API developer contract:** See [`docs/RUN.md`](docs/RUN.md), [`docs/DEVELOPING.md`](docs/DEVELOPING.md), and [`context.md`](context.md).
+
+---
+
+### 5.7. Legacy v0.1 Streamlit Prototype *(Deprecated — Reference Only)*
+
+The original v0.1 CSV prototype (`data/odm_tv_v1/` + `app.py`) is retained only for backward-compatible regression checks:
+```powershell
 .\.venv\Scripts\python.exe -m src.data_gen.build_odm_dataset
-```
-
-### 5.3. Run Automated Feasibility & Conservation Tests
-Verifies schema integrity, quantile monotonicity, exact integer yield scaling, daily line capacity + changeover bounds, non-negative two-stage Shared-BOM inventory conservation, soft-fairness extreme-shortage resilience, and frozen-window dynamic rescheduling:
-```powershell
-conda deactivate
-.\.venv\Scripts\python.exe -m pytest tests/test_feasibility.py -v
-```
-
-### 5.4. Launch the Interactive 4-Tab Streamlit DSS
-```powershell
-conda deactivate
 .\.venv\Scripts\streamlit.exe run app.py
 ```
-The web interface opens with four integrated decision-support tabs:
-1. **ERP Master Data & Shared-BOM:** Interactive 3-tier (`RM` $\to$ `SF` $\to$ `FG`) Sankey flow graph highlighting shared bottleneck components (`DRV_IC`, `PWR_BRD`, `PANEL_MOD_55`, `PCBA_MAIN_4K`) alongside ERP master tables.
-2. **AI Supplier Delay Risk Radar:** Out-of-sample Pinball Loss & empirical coverage metrics, feature importance chart, and `Planned vs. P50 / P80 / P90` PO arrival uncertainty windows.
-3. **Baseline & 3 Trade-Off Schedules:** Executive KPI comparison across all 3 Baselines and Options A/B/C, interactive Two-Stage `SF`/`FG` Gantt charts, ODM Tier OTD% breakdown, and one-click CSV export of released `MES` Work Orders.
-4. **Disruption What-If Simulator:** Live ASN delay shock simulator (e.g., `DRV_IC` delayed by `+4` days at rescheduling day $t_0 = 2$) with side-by-side *Stalled Pre-Shock vs. Rescheduled* Gantt comparison and deterministic executive briefing.
-
-### 5.5. Launch the Planner Web App (FastAPI + React)
-
-The planner web app reads the 4 Excel workbooks in data/scenarios. It needs Node.js 22.13 or later (or 24 or later) on top of the Python setup in 5.1.
-
-Install the page packages once:
-
-    npm --prefix frontend ci
-
-Start the backend in one terminal:
-
-    .\.venv\Scripts\python.exe -m uvicorn src.api.main:app --reload --reload-dir src
-
-Start the page in a second terminal:
-
-    npm --prefix frontend run dev
-
-Then open http://localhost:5173. The full guide and a manual test checklist are in docs/RUN.md. The web API and the engine contract for the AI and Data Leads are in docs/DEVELOPING.md.
 
 ---
 

@@ -12,7 +12,7 @@ Commands are for PowerShell on Windows. Notes for macOS and Linux follow where t
 
 ## What you need
 
-- Python 3.14
+- Python 3.12 to 3.14
 
 - Node.js 22.13 or later on Node 22, or 24 or later. Node 23 does not work. If unsure, install Node 24.
 
@@ -32,7 +32,7 @@ Open PowerShell in the repo root, the folder with `README.md`. Run every command
 
        python --version
 
-   It should print Python 3.14. On macOS or Linux, type `python3` instead.
+   It should print Python 3.12, 3.13, or 3.14. On macOS or Linux, type `python3` instead.
 
 2. Create a virtual environment, a private folder for the project's Python packages:
 
@@ -92,7 +92,7 @@ You should see:
 
 - Main area: the Daily feed.
 
-The Daily feed and Negotiation pages work now. The Gantt board and Cost report need the AI engine, which is not built yet. Until then, Run AI reschedule shows "The AI engine is not connected yet". That is expected.
+All four pages work end-to-end: press **Run AI reschedule** on the Gantt board or Cost report to run the connected CP-SAT AI engine (`src/engine.py`) and compare all 4 plan options (including the SAP baseline).
 
 ## Manual test checklist
 
@@ -140,11 +140,11 @@ The plan covers 84 days, from 2026-12-14 to 2027-03-07.
 
 6. Press an arrow. The red text goes away.
 
-### The engine notice
+### Live AI rescheduling
 
-- [ ] On the Gantt board, Run AI reschedule shows "The AI engine is not connected yet".
+- [ ] On the Gantt board, press **Run AI reschedule**: within 15 seconds, the board populates 4 plan tabs (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, `SAP production plan` [Baseline]), line Gantt blocks, KPI strip, and Order outcomes table.
 
-- [ ] The Cost report shows the same notice.
+- [ ] On the Cost report, the stacked cost bars, baseline marker, savings row, and plain-text explanation render cleanly.
 
 ### Negotiation
 
@@ -194,7 +194,7 @@ The script runs these steps and stops at the first failure:
 
 4. Runs the frontend checks: types, lint (an automatic style check), tests, and the build.
 
-If it ends without an error, every check passed. Two backend tests say skipped. They wait for the AI engine.
+If it ends without an error, every backend, AI engine contract, and frontend check passed (0 skipped).
 
 If your Python command is `python3`, run:
 
