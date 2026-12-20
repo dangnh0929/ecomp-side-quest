@@ -49,6 +49,19 @@ Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concret
 
 ## 3. Chronological Development History
 
+### `[2026-12-21]` — Day 6 Complete: Theory Reference `v2.1` Sync & Chapter 2 Manuscript Draft (`3.0 Pages`)
+- **Branch / Commit:** `ai_system` *(uncommitted — ready for review/commit)*
+- **Files Touched:** `docs/theory_v0.1.md`, `report/chapters/chapter2_tech_and_innovation.md` *(new)*, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
+- **What Changed:**
+  - **Theory Specification Sync (`docs/theory_v0.1.md` → `v2.1`):** Updated the entire mathematical specification and Mermaid workflow diagram to match the finalized `v2.1` engine 1-to-1: Two-Tier 4-Workbook architecture (`1 Stable input_context.xlsx + 3 Daily/Weekly Operational Workbooks`), strict causal cutoff (`update_day <= t0`), exogenous-first delay feed with non-double-counted optional ML quantile buffer, auto lot-scaling factor $L$ (`select_auto_lot_size()`), seconds-based `line_calendar` capacity with off-day pruning, pure-linear setup-state persistence across idle/off-days (`setup_state`, `has_run`, `line_active`), shipment-level effective assembly deadline $D^{\text{eff}}_s$ with binary full-shipment indicators ($z^{\text{ot}}_s, z^{\text{fill}}_s \in \{0, 1\}$, `partial_allowed = 0`), integer-cent monetary objective minimizing configurable `~$17,000` economic changeover costs + daily/sparse-checkpoint SLA penalties + algebraically telescoped WIP holding costs, counterfactual negotiation formulation ($\Delta^{\text{ext}}_s, \mu_s, \lambda^{\text{lock}}_s, w'_s$), and the canonical `Original SAP Production Plan` baseline.
+  - **Chapter 2 Manuscript Draft (`report/chapters/chapter2_tech_and_innovation.md`, `pp. 7–9`, 3.0 A4 pages):** Drafted bilingual-headed English publication manuscript (`1,631` body words including Tables 2.1 & 2.2) aligned with `ecomp2027` formatting and scoring rubrics (`30%` Creative Application + `30%` Practical E-Business Value):
+    - *Section 2.1:* Legacy ERP/SAP PP/MRP bottlenecks vs. event-driven daily AI-APS rescheduling + **Table 2.1** (`572` words).
+    - *Section 2.2:* Exact CP-SAT combinatorial optimization vs. myopic heuristics under shared BOMs, `~$17,000` switch costs, and `>100k`/mo auto lot-scaling (`562` words).
+    - *Section 2.3:* Human-Centered AI deadline negotiation & refusal locking + **Table 2.2** Innovation Comparison Matrix (`489` words) + **7 verified APA 7th Edition references** with DOIs (`Jacobs & Weston, 2007`; `Ouelhadj & Petrovic, 2009`; `Perron et al., 2023`; `Pinedo, 2022`; `Shneiderman, 2020`; `Stadtler et al., 2015`; `Vieira et al., 2003`).
+- **Verification & Audit:**
+  - Audited 1-to-1 citation parity (7/7 authors matched between prose and APA 7 reference list), 19/19 frozen benchmark figures verified identically against `report/tables/` (`HEADLINE_RESULTS.md`, `benchmark_demo_stories.csv`, `negotiation_sensitivity.csv`, `benchmark_scalability.csv`), and 10/10 `v2.1` theory components verified in `docs/theory_v0.1.md`.
+- **Next Step:** Day 7 (`Dec 22`): Draft **Chapter 3.3 — AI Optimization & Negotiation Formulation** (`3.5 pages`) aligned with M2's Ch. 3.1–3.2 API spec and M1's Ch. 3.4 schema.
+
 ### `[2026-12-20]` — Unified `main` Integration (`ai_system` + `web_app_system`) & Live `src/engine.py` Adapter
 - **Branch / Commit:** `main` *(merges `ai_system` `0d95642` + `web_app_system` `e9d51d5`, plus live `src/engine.py` adapter)*
 - **Files Touched:** `requirements.txt` *(resolved `openpyxl` merge conflict)*, `src/engine.py` *(replaced `EngineNotConnected` stub with live AI-APS v2.1 adapter)*, `tests/test_api.py` *(isolated 501 `EngineNotConnected` test with `use_engine` mock)*, `tests/test_engine_adapter_e2e.py` *(new multi-day & live FastAPI E2E suite)*, `DEVLOGS.md`

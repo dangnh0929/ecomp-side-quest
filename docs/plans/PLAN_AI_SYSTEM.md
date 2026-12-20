@@ -1,7 +1,7 @@
 # Individual Workstream Plan — AI System Lead (Trello Column 2: `M3 AI`)
 
 > **Parent Master Plan:** [`docs/PLANNING.md`](../PLANNING.md)  
-> **Last Updated:** `2026-12-19` *(Updated with **v2.1 Data Contract Alignment** from Data Lead M1: 1 stable `Input Context` + 3 daily/weekly operational workbooks, configurable `~$17,000` economic changeover cost, `partial_allowed = 0` binary shipment-level OTD per `shipment_id`, and `Original SAP Production Plan` baseline through **Dec 20, 2026**)*  
+> **Last Updated:** `2026-12-21` *(Completed Day 6: synced `docs/theory_v0.1.md` to `v2.1` specification and drafted 3.0-page Chapter 2 manuscript in `report/chapters/chapter2_tech_and_innovation.md` with 7 verified APA 7 references)*  
 > **Self-Editing Notice:** *This file belongs exclusively to the **AI System Lead**. You may freely edit solver formulations, objective weights, lot-scaling strategies, and daily checklists here without affecting your teammates' plan files.*
 
 ---
@@ -104,14 +104,14 @@
 
 ---
 
-#### Day 6 — Sunday, Dec 21: Finalize Theory Reference (`v2.0`) & Draft Chapter 2 (`3.0 Pages`)
+#### Day 6 — Sunday, Dec 21: Finalize Theory Reference (`v2.1`) & Draft Chapter 2 (`3.0 Pages`)
 * **Trello Alignment:** Report writing — **Chapter 2 (`pp. 7–9`, 3.0 pages)**.
 * **Step-by-Step Tasks:**
-  - [ ] **Step 6.1 (Sync `docs/theory_v0.1.md` to v2.1):** Update notation table and equations for the 2-tier 4-workbook architecture (`1 Stable Input Context + 3 Daily/Weekly Operational Workbooks`), lot-scaling factor $L$, shipment-level effective assembly deadline $D^{\text{eff}}_s$ with binary full-shipment indicator $z_s \in \{0,1\}$ (`partial_allowed = 0`), configurable `~$17,000` economic switching cost $C^{\text{chg}}_l$, negotiation extension $\Delta^{\text{ext}}_s$, dynamic weight $w'_s$, and `Original SAP Production Plan` baseline.
-  - [ ] **Step 6.2 (Draft Chapter 2 — *E-Business Technology & AI Rescheduling Innovation*):**
+  - [x] **Step 6.1 (Sync `docs/theory_v0.1.md` to v2.1):** Update notation table and equations for the 2-tier 4-workbook architecture (`1 Stable Input Context + 3 Daily/Weekly Operational Workbooks`), lot-scaling factor $L$, shipment-level effective assembly deadline $D^{\text{eff}}_s$ with binary full-shipment indicator $z_s \in \{0,1\}$ (`partial_allowed = 0`), configurable `~$17,000` economic switching cost $C^{\text{chg}}_l$, negotiation extension $\Delta^{\text{ext}}_s$, dynamic weight $w'_s$, and `Original SAP Production Plan` baseline. *(Done `2026-12-21` in `docs/theory_v0.1.md`)*
+  - [x] **Step 6.2 (Draft Chapter 2 — *E-Business Technology & AI Rescheduling Innovation*):**
     - *2.1 Legacy ERP/SAP Production Planning Bottlenecks (1.0 p):* Contrast static MRP / deadline-volume sorting against dynamic daily WIP rescheduling.
     - *2.2 Constraint Programming (`CP-SAT`) for Cost-Driven Two-Stage Scheduling (1.0 p):* Explain why exact combinatorial optimization outperforms greedy heuristics under shared BOMs and `17,000` setup costs.
-    - *2.3 Human-in-the-Loop Negotiation & Innovation Comparison Matrix (1.0 p):* Feature comparison table positioning our system for `ecomp2027`'s **30% Creative Application** rubric.
+    - *2.3 Human-in-the-Loop Negotiation & Innovation Comparison Matrix (1.0 p):* Feature comparison table positioning our system for `ecomp2027`'s **30% Creative Application** rubric. *(Done `2026-12-21` in `report/chapters/chapter2_tech_and_innovation.md` — 1,631 words incl. Tables 2.1 & 2.2 + 7 verified APA 7 references)*
 * **Definition of Done (Dec 21):** Complete, cleanly formatted 3.0-page English/Chinese-ready draft of Chapter 2 with APA 7 citations.
 
 ---
