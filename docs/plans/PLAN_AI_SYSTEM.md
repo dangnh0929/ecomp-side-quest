@@ -1,7 +1,7 @@
 # Individual Workstream Plan — AI System Lead (Trello Column 2: `M3 AI`)
 
 > **Parent Master Plan:** [`docs/PLANNING.md`](../PLANNING.md)  
-> **Last Updated:** `2026-12-21` *(Completed Day 6: synced `docs/theory_v0.1.md` to `v2.1` specification and drafted 3.0-page Chapter 2 manuscript in `report/chapters/chapter2_tech_and_innovation.md` with 7 verified APA 7 references)*  
+> **Last Updated:** `2026-12-22` *(Completed Day 7: drafted 3.5-page Chapter 3.3 AI Optimization & Negotiation Formulation in `report/chapters/chapter3_3_ai_formulation.md`, verified 1-to-1 against M1's `data_2` schema and M2's FastAPI/Pydantic/ADR 0003 specs)*  
 > **Self-Editing Notice:** *This file belongs exclusively to the **AI System Lead**. You may freely edit solver formulations, objective weights, lot-scaling strategies, and daily checklists here without affecting your teammates' plan files.*
 
 ---
@@ -119,9 +119,9 @@
 #### Day 7 — Monday, Dec 22: Draft Chapter 3.3 — AI Optimization & Negotiation Formulation (`3.5 Pages`)
 * **Trello Alignment:** Report writing — **Chapter 3.3 (`3.5 pages` inside Ch. 3)**.
 * **Step-by-Step Tasks:**
-  - [ ] **Step 7.1 (Section 3.3.1 — Daily Rescheduling Horizon & Pre-Delivery Lead-Time Shift, 1.0 p):** Present the daily frozen/active rolling window diagram and the 7-day QC testing + customs clearance effective deadline equation.
-  - [ ] **Step 7.2 (Section 3.3.2 — Cost-Minimizing Two-Stage CP-SAT & Lot-Scaling Model, 1.5 pp):** Present compact, judge-friendly notation, decision variables, core constraints (2-stage `SF`→`FG` flow, `yield_pct`, shared BOM, `~17,000` model switching cost, soft ODM fairness), objective function, and lot-scaling acceleration for >100k monthly volume.
-  - [ ] **Step 7.3 (Section 3.3.3 — Interactive Deadline Negotiation & Priority-Weight Override Mechanism, 1.0 p):** Formulate how client negotiation feedback (`Extend +k days` vs. `Refuse -> Boost Weight`) updates model parameters in real time, connecting directly to M2's Chapter 3.1–3.2 API specification.
+  - [x] **Step 7.1 (Section 3.3.1 — Daily Rescheduling Horizon & Pre-Delivery Lead-Time Shift, 1.0 p):** Present the daily frozen/active rolling window diagram and the 7-day QC testing + customs clearance effective deadline equation. *(Done `2026-12-22` in `report/chapters/chapter3_3_ai_formulation.md` incl. Figure 3.X Mermaid rolling horizon & ADR 0003 causal cutoff)*
+  - [x] **Step 7.2 (Section 3.3.2 — Cost-Minimizing Two-Stage CP-SAT & Lot-Scaling Model, 1.5 pp):** Present compact, judge-friendly notation, decision variables, core constraints (2-stage `SF`→`FG` flow, `yield_pct`, shared BOM, `~17,000` model switching cost, soft ODM fairness), objective function, and lot-scaling acceleration for >100k monthly volume. *(Done `2026-12-22` incl. Table 3.X mapped to official `data_2/*.xlsx` sheets)*
+  - [x] **Step 7.3 (Section 3.3.3 — Interactive Deadline Negotiation & Priority-Weight Override Mechanism, 1.0 p):** Formulate how client negotiation feedback (`Extend +k days` vs. `Refuse -> Boost Weight`) updates model parameters in real time, connecting directly to M2's Chapter 3.1–3.2 API specification. *(Done `2026-12-22` incl. Table 3.Y bridging `src/contract/reschedule.py`, `src/engine.py`, and `#/feed`, `#/schedule`, `#/what-if`, `#/report`)*
 * **Definition of Done (Dec 22):** Complete 3.5-page draft of Chapter 3.3 verified against M2's architecture diagrams and M1's schema table names.
 
 ---
