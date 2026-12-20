@@ -5,6 +5,7 @@ scikit-learn>=1.4.0
 lightgbm>=4.3.0
 streamlit>=1.32.0
 plotly>=5.20.0
+matplotlib>=3.9.0
 pytest>=8.0.0
 
 # Planner web app backend, input contract, and Excel adapter (Web Lead & AI Lead)

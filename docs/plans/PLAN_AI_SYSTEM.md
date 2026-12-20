@@ -1,7 +1,7 @@
 # Individual Workstream Plan — AI System Lead (Trello Column 2: `M3 AI`)
 
 > **Parent Master Plan:** [`docs/PLANNING.md`](../PLANNING.md)  
-> **Last Updated:** `2026-12-23` *(Completed Day 8: drafted 2.5-page Chapter 4.2 Daily Crisis & Negotiation Case Study in `report/chapters/chapter4_2_case_study.md`, with 34/34 frozen CSV figures verified 1-to-1)*  
+> **Last Updated:** `2026-12-24` *(Completed Day 9: exported all 3 high-resolution 300-DPI figures in `report/figures/` via `src/kpi/plot_report_figures.py` and drafted 2.5-page Chapter 4.3 in `report/chapters/chapter4_3_quantitative_eval.md` — all 11.5 pages of AI chapters complete!)*  
 > **Self-Editing Notice:** *This file belongs exclusively to the **AI System Lead**. You may freely edit solver formulations, objective weights, lot-scaling strategies, and daily checklists here without affecting your teammates' plan files.*
 
 ---
@@ -138,11 +138,11 @@
 #### Day 9 — Wednesday, Dec 24: Draft Chapter 4.3 — Quantitative Cost Savings vs. Legacy SAP (`2.5 Pages`) & Charts
 * **Trello Alignment:** Report writing — **Chapter 4.3 (`2.5 pages` inside Ch. 4)**.
 * **Step-by-Step Tasks:**
-  - [ ] **Step 9.1 (Export 3 High-Resolution 300-DPI Report Figures):**
-    1. *Figure 4.X:* Total Financial Loss Breakdown (`Switching Cost` + `Contract Late Penalty` + `WIP Holding Cost`) comparing `Legacy SAP Static`, `FCFS`, and `AI Options A/B/C`.
-    2. *Figure 4.Y:* Order On-Time Delivery (with 7-day testing & customs buffer enforced) across Big vs. Small Clients.
-    3. *Figure 4.Z:* Negotiation Cost-Saving Curve & Solver Runtime Scalability (`< 5s` at >100k units/month).
-  - [ ] **Step 9.2 (Draft Section 4.3 — Enterprise ROI & Benchmark Evaluation, 2.5 pp):** Interpret benchmark tables across all 3 disruption scenarios and summarize tangible e-business value for ODM TV factories (targeting `ecomp2027`'s **30% Practical E-Business Value** score).
+  - [x] **Step 9.1 (Export 3 High-Resolution 300-DPI Report Figures):**
+    1. *Figure 4.X:* Total Financial Loss Breakdown (`Switching Cost` + `Contract Late Penalty` + `WIP Holding Cost`) comparing `Legacy SAP Static`, `FCFS`, and `AI Options A/B/C`. *(Done `2026-12-24`: `report/figures/fig4_x_cost_breakdown.png`, `3780×1560 px`, `300 DPI`)*
+    2. *Figure 4.Y:* Order On-Time Delivery (with 7-day testing & customs buffer enforced) across Big vs. Small Clients. *(Done `2026-12-24`: `report/figures/fig4_y_otd_big_vs_small.png`, `3780×1560 px`, `300 DPI`)*
+    3. *Figure 4.Z:* Negotiation Cost-Saving Curve & Solver Runtime Scalability (`< 5s` at >100k units/month). *(Done `2026-12-24`: `report/figures/fig4_z_negotiation_and_scalability.png`, `3780×1560 px`, `300 DPI`)*
+  - [x] **Step 9.2 (Draft Section 4.3 — Enterprise ROI & Benchmark Evaluation, 2.5 pp):** Interpret benchmark tables across all 3 disruption scenarios and summarize tangible e-business value for ODM TV factories (targeting `ecomp2027`'s **30% Practical E-Business Value** score). *(Done `2026-12-24` in `report/chapters/chapter4_3_quantitative_eval.md`, 31/31 frozen metrics verified 1-to-1)*
 * **Definition of Done (Dec 24):** All 11.5 pages of AI chapters (`Ch. 2`, `Ch. 3.3`, `Ch. 4.2`, `Ch. 4.3`) and all charts completed.
 
 ---
