@@ -49,8 +49,19 @@ Inspection of the 4 workbooks in `data_2/` on `2026-12-16` revealed five concret
 
 ## 3. Chronological Development History
 
+### `[2026-12-23]` — Day 8 Complete: Chapter 4.2 Manuscript Draft (`Daily Crisis & Negotiation Case Study`, `2.5 Pages`)
+- **Branch / Commit:** `ai_system` *(builds on Day 7 commit `7ace330`; uncommitted — ready for review/commit)*
+- **Files Touched:** `report/chapters/chapter4_2_case_study.md` *(new)*, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
+- **What Changed:**
+  - **Chapter 4.2 Manuscript Draft (`report/chapters/chapter4_2_case_study.md`, `2.5 A4 pages`):** Drafted Sections 4.2.1–4.2.2 (`1,562` words including Tables 4.X, 4.Y, and the deterministic AI narrator panel) aligned verbatim with frozen `report/tables/` outputs and Member 2's Section 4.1 Web UI screens:
+    - *Section 4.2.1 (1.25 pp, `767` words):* Step-by-step Story A (`Story_A_Delay_Swap`) walkthrough tracing `PO_P65_1` (`RM_PANEL_65`) `+2d` vessel delay (`SF_65` `1`-day transfer lag blocking `FG_L1` until Day `3`) under 7-day pre-shipment QC testing buffers (`partial_allowed = 0`) and `$17,000` changeover costs. **Table 4.X** contrasts `SAP Static` (`93.00%` OTD, `2` switches = `$34,000`, `$6,678` SLA penalty, `$44,449.30` total) against `Option B` (`OPTIMAL` in `0.66s`, promotes ready `ORD_B_55` onto Days `0–1`, `100.00%` OTD, `1` switch = `$17,000`, `$0` penalty, `$20,889.70` total — saving **`$23,559.60` / `+53.00%`**) and bridges to the 84-day `data_2` Day 5 swap (`194 → 97` switches, saving **`$1,628,540.32` / `+41.14%`**).
+    - *Section 4.2.2 (1.25 pp, `730` words):* Connects Story B (`Option B` saves `$23,655.65` / `+39.18%` vs. SAP) with **Table 4.Y** (`negotiation_sensitivity.csv`) proving the non-linear negotiation threshold on `ORD_B1` (`CLIENT_B`, 55") between 65" VIP runs: Unnegotiated Baseline (`$22,450.00`), Partial `+1d/+2d` (`$22,450.00`), Client Refuses (`strict_lock = True`, `5.0x` weight → `2` switches, `$34,440.00`), vs. Negotiated `+3d` Extension Accepted (`100.0%` OTD, `1` switch, **`$17,460.00`** — saving **`$16,980.00`** vs. refusal and **`$4,990.00`** vs. baseline), paired with the zero-LLM 4-bullet `trade_off_narrator.py` executive briefing box.
+- **Verification & Audit:**
+  - Automated audit confirmed **34/34** frozen Story A, Story B, `data_2`, and Negotiation Sensitivity figures match `report/tables/*.csv` 100% verbatim and fit the 2.5-page A4 budget cleanly.
+- **Next Step:** Day 9 (`Dec 24`): Export 3 high-resolution 300-DPI report figures (`report/figures/`) and draft **Chapter 4.3 — Quantitative Cost Savings vs. Legacy SAP** (`2.5 pages`).
+
 ### `[2026-12-22]` — Day 7 Complete: Chapter 3.3 Manuscript Draft (`AI Optimization & Negotiation Formulation`, `3.5 Pages`)
-- **Branch / Commit:** `ai_system` *(builds on Day 6 commit `8ed0d75`; uncommitted — ready for review/commit)*
+- **Branch / Commit:** `ai_system` (`7ace330`)
 - **Files Touched:** `report/chapters/chapter3_3_ai_formulation.md` *(new)*, `docs/plans/PLAN_AI_SYSTEM.md`, `DEVLOGS.md`
 - **What Changed:**
   - **Chapter 3.3 Manuscript Draft (`report/chapters/chapter3_3_ai_formulation.md`, `3.5 A4 pages`):** Drafted Sections 3.3.1–3.3.3 with bilingual English–Traditional Chinese headings aligned 1-to-1 with Member 1's `data_2/*.xlsx` schema (Ch. 3.4) and Member 2's FastAPI/React/ADR 0001–0003 contracts (Ch. 3.1–3.2):

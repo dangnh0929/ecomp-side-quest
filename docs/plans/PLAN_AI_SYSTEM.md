@@ -1,7 +1,7 @@
 # Individual Workstream Plan — AI System Lead (Trello Column 2: `M3 AI`)
 
 > **Parent Master Plan:** [`docs/PLANNING.md`](../PLANNING.md)  
-> **Last Updated:** `2026-12-22` *(Completed Day 7: drafted 3.5-page Chapter 3.3 AI Optimization & Negotiation Formulation in `report/chapters/chapter3_3_ai_formulation.md`, verified 1-to-1 against M1's `data_2` schema and M2's FastAPI/Pydantic/ADR 0003 specs)*  
+> **Last Updated:** `2026-12-23` *(Completed Day 8: drafted 2.5-page Chapter 4.2 Daily Crisis & Negotiation Case Study in `report/chapters/chapter4_2_case_study.md`, with 34/34 frozen CSV figures verified 1-to-1)*  
 > **Self-Editing Notice:** *This file belongs exclusively to the **AI System Lead**. You may freely edit solver formulations, objective weights, lot-scaling strategies, and daily checklists here without affecting your teammates' plan files.*
 
 ---
@@ -129,8 +129,8 @@
 #### Day 8 — Tuesday, Dec 23: Draft Chapter 4.2 — Daily Crisis & Negotiation Case Study (`2.5 Pages`)
 * **Trello Alignment:** Report writing — **Chapter 4.2 (`2.5 pages` inside Ch. 4)**.
 * **Step-by-Step Tasks:**
-  - [ ] **Step 8.1 (Section 4.2.1 — Material Delay Order-Swap Walkthrough, 1.25 pp):** Trace the flagship factory scenario (*Client A's 65" TV material delayed 2 days → Legacy SAP leaves capacity stranded or triggers cascading lateness → AI promotes Client B's 55" order onto the line while accounting for the `17,000` switching cost and 7-day QC testing window*).
-  - [ ] **Step 8.2 (Section 4.2.2 — Client B vs. Client C Negotiation Trade-Off Analysis, 1.25 pp):** Present the side-by-side decision table comparing *Negotiated Extension Accepted* vs. *Client Refuses (Weight Boosted)*, accompanied by the deterministic AI narrator output box.
+  - [x] **Step 8.1 (Section 4.2.1 — Material Delay Order-Swap Walkthrough, 1.25 pp):** Trace the flagship factory scenario (*Client A's 65" TV material delayed 2 days → Legacy SAP leaves capacity stranded or triggers cascading lateness → AI promotes Client B's 55" order onto the line while accounting for the `17,000` switching cost and 7-day QC testing window*). *(Done `2026-12-23` in `report/chapters/chapter4_2_case_study.md` incl. Table 4.X matching `benchmark_demo_stories.csv` Story A & `data_2`)*
+  - [x] **Step 8.2 (Section 4.2.2 — Client B vs. Client C Negotiation Trade-Off Analysis, 1.25 pp):** Present the side-by-side decision table comparing *Negotiated Extension Accepted* vs. *Client Refuses (Weight Boosted)*, accompanied by the deterministic AI narrator output box. *(Done `2026-12-23` incl. Table 4.Y matching `negotiation_sensitivity.csv` & Story B + offline `trade_off_narrator.py` 4-bullet panel)*
 * **Definition of Done (Dec 23):** Complete 2.5-page draft of Chapter 4.2 matching the exact numbers shown on M2's Web App UI screenshots in Chapter 4.1.
 
 ---
