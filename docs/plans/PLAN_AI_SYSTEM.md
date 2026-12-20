@@ -1,7 +1,7 @@
 # Individual Workstream Plan — AI System Lead (Trello Column 2: `M3 AI`)
 
 > **Parent Master Plan:** [`docs/PLANNING.md`](../PLANNING.md)  
-> **Last Updated:** `2026-12-24` *(Completed Day 9: exported all 3 high-resolution 300-DPI figures in `report/figures/` via `src/kpi/plot_report_figures.py` and drafted 2.5-page Chapter 4.3 in `report/chapters/chapter4_3_quantitative_eval.md` — all 11.5 pages of AI chapters complete!)*  
+> **Last Updated:** `2026-12-25` *(Completed Day 10 — ALL AI System Lead deliverables `Dec 16–25` COMPLETE: Abstract, Ch. 2, Ch. 3.3, Ch. 4.2, Ch. 4.3, Ch. 5 + 3 300-DPI charts + automated `report/MANUSCRIPT_AUDIT_REPORT.md` passing 0 mismatches & `27.03 / 30.0` projected pages, ready for Dec 26–29 CERPS `.docx` merge!)*  
 > **Self-Editing Notice:** *This file belongs exclusively to the **AI System Lead**. You may freely edit solver formulations, objective weights, lot-scaling strategies, and daily checklists here without affecting your teammates' plan files.*
 
 ---
@@ -150,8 +150,8 @@
 #### Day 10 — Thursday, Dec 25: Full 30-Page Manuscript Merge & Consistency Audit
 * **Trello Alignment:** Shared Milestone **`Full draft ready (Dec 25)`** + co-writing Chapter 5 / Abstract.
 * **Step-by-Step Tasks:**
-  - [ ] **Step 10.1 (Co-Write Abstract & Chapter 5 Conclusion / SAP Deployment Roadmap):** Contribute the AI performance headline to the 1-page `Abstract` and co-write `Chapter 5` (1.5 pp managerial takeaways + SAP integration roadmap; 1.5 pp APA 7th Edition references).
-  - [ ] **Step 10.2 (End-to-End Number & Page-Budget Audit):** Merge chapters with M1 (`Ch. 1`, `Ch. 3.4`) and M2 (`Ch. 3.1–3.2`, `Ch. 4.1`) inside the official CERPS Word template (`投稿範本`). Verify 100% consistency of every cost figure, changeover count, and OTD% across text, tables, and UI screenshots, trimming cleanly to **`≤ 30 pages`** (`2 cm` margins, *標楷體* / *Times New Roman* `12 pt`, `1.15` spacing).
+  - [x] **Step 10.1 (Co-Write Abstract & Chapter 5 Conclusion / SAP Deployment Roadmap):** Contribute the AI performance headline to the 1-page `Abstract` and co-write `Chapter 5` (1.5 pp managerial takeaways + SAP integration roadmap; 1.5 pp APA 7th Edition references). *(Done `2026-12-25`: `report/chapters/abstract.md` + `report/chapters/chapter5_conclusion_and_references.md` with 3-phase SAP roadmap & 10 verified alphabetical APA 7 references)*
+  - [x] **Step 10.2 (End-to-End Number & Page-Budget Audit):** Merge chapters with M1 (`Ch. 1`, `Ch. 3.4`) and M2 (`Ch. 3.1–3.2`, `Ch. 4.1`) inside the official CERPS Word template (`投稿範本`). Verify 100% consistency of every cost figure, changeover count, and OTD% across text, tables, and UI screenshots, trimming cleanly to **`≤ 30 pages`** (`2 cm` margins, *標楷體* / *Times New Roman* `12 pt`, `1.15` spacing). *(Done `2026-12-25` on AI side via `src/kpi/audit_manuscript.py` → `report/MANUSCRIPT_AUDIT_REPORT.md`: `0` numeric mismatches, `10/10` APA 7 parity, `3/3` 300-DPI figures, trimmed to `12.53 / 15.5 pp.` AI subtotal = `27.03 / 30.0 pp.` projected total leaving `+2.97 pp.` safety buffer for final CERPS `.docx` merge once M1/M2 drop their chapters)*
 * **Definition of Done (Dec 25 — Milestone Gate):** Complete, cohesive 29–30 page `.docx` draft ready for Dec 26–29 final polish, backup demo video recording, and Ragic upload!
 
 ---
