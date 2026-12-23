@@ -79,3 +79,15 @@ Add new entries at the bottom. Never change old ones. Each entry heading holds t
   4. It uses the changeover_cost and cost_parameters sheets, which the input contract does not load yet.
 
 - Removed the last table from docs/DEVELOPING.md.
+
+## [2026-12-24] ingest | Overview page
+
+- Source: a teammate's mockup of a planning dashboard.
+
+- Added the Overview page and the timeline. Renamed three pages: Daily feed, Gantt board, and Cost report are now Materials and orders, Production Gantt, and Cost comparison. Their links did not change.
+
+- Left out of the mockup, because the API has no data for them: Planning History, Planner and Manager views, user accounts, and an EDD plan.
+
+- Pages changed: web-app, windows-toolchain.
+
+- Conflict found: web-app still said the engine was a placeholder. It has been connected since 2026-12-20.

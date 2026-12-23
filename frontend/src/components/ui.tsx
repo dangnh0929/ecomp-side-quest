@@ -5,7 +5,7 @@ import { itemColor } from '../lib/items'
 
 export function Panel({ title, subtitle, actions, flush = false, className = '', children }: { title: string; subtitle?: string; actions?: ReactNode; flush?: boolean; className?: string; children: ReactNode }) {
   return (
-    <section className={`flex flex-col rounded-xl border border-line bg-surface ${className}`}>
+    <section className={`flex min-w-0 flex-col rounded-xl border border-line bg-surface ${className}`}>
       <header className="flex items-start justify-between gap-4 px-5 pt-4 pb-3">
         <div className="min-w-0">
           <h2 className="text-[15px] leading-6 font-medium">{title}</h2>

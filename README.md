@@ -252,10 +252,11 @@ npm run dev
 *(Or without changing directories: `npm --prefix frontend run dev`.)*
 
 **Open the App:** Go to **http://localhost:5173** *(type `localhost`, not `127.0.0.1`, on Windows)*.
-- **Daily feed:** Received orders, active PO delay alerts, and daily line capacity lamps (`SF_L1`–`FG_L3`).
-- **Gantt board:** Press **Run AI reschedule** to solve and inspect all 4 plans (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, and `SAP production plan` [Baseline]).
+- **Overview:** Orders, late POs, the recommended plan on a 6-week timeline, late orders, and the saving vs. the SAP baseline. Press **Run AI reschedule** at the top of any page to fill it.
+- **Materials and orders:** Received orders, active PO delay alerts, and daily line capacity lamps (`SF_L1`–`FG_L3`).
+- **Production Gantt:** Inspect all 4 plans (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, and `SAP production plan` [Baseline]).
 - **Negotiation:** Test interactive what-if overrides (`Material delay`, `Deadline extension`, `Priority weight`).
-- **Cost report:** Stacked cost breakdown (`Changeover` + `Late penalty` + `Holding`), savings vs. SAP baseline, and plain-text AI explanation.
+- **Cost comparison:** Stacked cost breakdown (`Changeover` + `Late penalty` + `Holding`), savings vs. SAP baseline, and plain-text AI explanation.
 
 Press `Ctrl+C` in each terminal to stop the servers.
 

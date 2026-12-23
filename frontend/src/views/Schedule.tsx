@@ -1,18 +1,22 @@
 import { useState } from 'react'
 import type { DailySummary, PlanOption } from '../api/client'
 import { Gantt } from '../components/Gantt'
-import { RunBar } from '../components/RunBar'
+import { NoPlan } from '../components/Run'
+import { Timeline } from '../components/Timeline'
 import { Badge, Code, DataTable, Panel, StatStrip, type Column } from '../components/ui'
+import { daysBetween } from '../lib/dates'
 import { deltaTone, formatDelta, KPI_ROWS } from '../lib/format'
 import { recommended, type RunState } from '../lib/run'
 
 type Outcome = PlanOption['orders'][number]
 
-export function Schedule({ summary, runs, whatIfs, onRun }: { summary: DailySummary; runs: RunState; whatIfs: number; onRun: (() => void) | null }) {
+export function Schedule({ summary, runs }: { summary: DailySummary; runs: RunState }) {
   const [selected, setSelected] = useState<string | null>(null)
   const run = runs.latest
   const option = run && (run.result.options.find((o) => o.option_id === selected) ?? recommended(run))
   const baseline = run?.result.options.find((o) => o.is_baseline)
+  const latePos = summary.inbound_pos.filter((po) => po.delay_days > 0)
+  const daysLeft = summary.horizon_days - daysBetween(summary.planning_start_date, summary.current_day)
   const readyBy = new Map(summary.orders.map((order) => [order.order_id, order.ready_by_day]))
 
   const outcomeColumns: Column<Outcome>[] = [
@@ -28,7 +32,7 @@ export function Schedule({ summary, runs, whatIfs, onRun }: { summary: DailySumm
 
   return (
     <div className="space-y-6">
-      <RunBar runs={runs} whatIfs={whatIfs} onRun={onRun} />
+      {!run && <NoPlan day={summary.current_day}>Run AI reschedule to see each line&apos;s runs, day by day.</NoPlan>}
       {run && option && (
         <>
           <div className="flex flex-wrap items-center gap-3">
@@ -68,7 +72,11 @@ export function Schedule({ summary, runs, whatIfs, onRun }: { summary: DailySumm
             })}
           />
 
-          <Panel flush title={`Line schedule: ${option.label}`} subtitle="Production runs per line and day, in production order. Hover a run for its order.">
+          <Panel flush title="Whole plan" subtitle="Back-to-back runs of one item, joined into one bar. Hover a bar for its units and days.">
+            <Timeline runs={option.runs} lines={summary.lines} latePos={latePos} currentDay={summary.current_day} days={daysLeft} />
+          </Panel>
+
+          <Panel flush title="Runs by day" subtitle="Production runs per line and day, in production order. Hover a run for its order.">
             <Gantt runs={option.runs} lines={summary.lines} firstDay={run.request.current_day} />
           </Panel>
 

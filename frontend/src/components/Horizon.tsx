@@ -62,7 +62,7 @@ export function Horizon({ firstDay, horizonDays, currentDay, lateArrivals, disab
       <div className="mt-2 grid h-4 text-xs leading-4 text-ink-3" style={columns}>
         {days.map((day, i) =>
           i === 0 || day.endsWith('-01') ? (
-            <span key={day} className="font-mono whitespace-nowrap" style={{ gridColumnStart: i + 1 }}>
+            <span key={day} className={`font-mono whitespace-nowrap ${days.length - i < 14 ? 'hidden sm:block' : ''}`} style={{ gridColumnStart: i + 1 }}>
               {MONTH.format(Date.parse(`${day}T00:00:00Z`))} {day.slice(0, 4)}
             </span>
           ) : null,

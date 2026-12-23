@@ -43,3 +43,5 @@ Fix: `.gitattributes` forces Unix line endings.
 - OR-Tools, LightGBM, scikit-learn, and pandas all install on Python 3.14.
 
 - On 2026-12-19 Smart App Control blocked the OR-Tools DLL from loading on this machine (WinError 4551). So tests/test_feasibility.py cannot run here. It is a machine block, not a code bug.
+
+- On 2026-12-23 OR-Tools 9.15 loaded fine on this machine, but Smart App Control blocked scikit-learn 1.10.0. The engine imports it, so the backend could not start. Fix: `.venv/Scripts/python.exe -m pip install scikit-learn==1.9.1`.

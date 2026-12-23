@@ -4,7 +4,8 @@ import type { LineView, ProductionRun } from '../api/client'
 import { shortDay, weekday } from '../lib/dates'
 import { int } from '../lib/format'
 import { buildGantt } from '../lib/gantt'
-import { itemColor, itemFamily } from '../lib/items'
+import { itemColor } from '../lib/items'
+import { ItemLegend } from './ItemLegend'
 import { Lamp } from './ui'
 
 const HATCH: CSSProperties = { backgroundImage: 'repeating-linear-gradient(135deg, currentColor 0 1.5px, transparent 1.5px 4px)' }
@@ -39,7 +40,6 @@ export function Gantt({ runs, lines, firstDay }: { runs: ProductionRun[]; lines:
   const { days, rows } = buildGantt(runs, lines.map((line) => line.line_id), firstDay)
   const byId = new Map(lines.map((line) => [line.line_id, line]))
   const items = [...new Set(runs.map((run) => run.item_id))].sort()
-  const families = [...new Set(items.map(itemFamily))]
   const weekend = (day: string) => ['Sat', 'Sun'].includes(weekday(day))
   const columnTint = (day: string) => (day === firstDay ? 'bg-accent-soft/50' : weekend(day) ? 'bg-canvas' : '')
 
@@ -90,21 +90,7 @@ export function Gantt({ runs, lines, firstDay }: { runs: ProductionRun[]; lines:
         </table>
       </div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3 text-xs text-ink-2">
-        {families.map((family) => (
-          <span key={family} className="flex items-center gap-1.5">
-            <span className="mr-0.5 text-ink-3">{family}</span>
-            {items
-              .filter((item) => itemFamily(item) === family)
-              .map((item) => {
-                const swatch = itemColor(item)
-                return (
-                  <span key={item} className="inline-flex h-5 items-center rounded-md border px-1.5 font-mono" style={{ background: swatch.background, borderColor: swatch.border, color: swatch.text }}>
-                    {item.replace(/^TV\d{2}_/, '')}
-                  </span>
-                )
-              })}
-          </span>
-        ))}
+        <ItemLegend items={items} />
         <span className="ml-auto flex items-center gap-1.5">
           <span className="relative inline-flex h-5 w-5 overflow-hidden rounded-md border border-line-strong text-ink-3">
             <span className="absolute inset-y-0 left-0 w-1.5 opacity-60" style={HATCH} />

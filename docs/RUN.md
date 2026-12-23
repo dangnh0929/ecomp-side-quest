@@ -84,15 +84,15 @@ Go to <http://localhost:5173>. Type `localhost`, not `127.0.0.1`, because on Win
 
 You should see:
 
-- Left sidebar: the name ODM Replanning Console, a Scenario picker, and four views.
+- Left sidebar: the name ODM Replanning Console, a Scenario picker, and five views.
 
-- Top: the page title, the current day, and arrows to change it.
+- Top: the page title, the current day with arrows to change it, and the Run AI reschedule button.
 
 - Under the title: an 84-day ruler. Each tick is one day, and the tall blue tick is today.
 
-- Main area: the Daily feed.
+- Main area: the Overview.
 
-All four pages work end-to-end: press **Run AI reschedule** on the Gantt board or Cost report to run the connected CP-SAT AI engine (`src/engine.py`) and compare all 4 plan options (including the SAP baseline).
+Press **Run AI reschedule** on any page to run the connected CP-SAT AI engine (`src/engine.py`) and compare all 4 plan options (including the SAP baseline).
 
 ## Manual test checklist
 
@@ -110,7 +110,7 @@ This takes about 10 minutes. Start with the scenario `example` on day 1 (2026-12
 
 - [ ] Some ticks have a red dot. A red dot means a late material order arrives that day.
 
-### Daily feed
+### Materials and orders
 
 Go back to 2026-12-14 first.
 
@@ -128,7 +128,7 @@ Go back to 2026-12-14 first.
 
 The plan covers 84 days, from 2026-12-14 to 2027-03-07.
 
-1. Open the Gantt board.
+1. Open the Production Gantt.
 
 2. Click the date, then press Esc to close the calendar.
 
@@ -142,9 +142,11 @@ The plan covers 84 days, from 2026-12-14 to 2027-03-07.
 
 ### Live AI rescheduling
 
-- [ ] On the Gantt board, press **Run AI reschedule**: within 15 seconds, the board populates 4 plan tabs (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, `SAP production plan` [Baseline]), line Gantt blocks, KPI strip, and Order outcomes table.
+- [ ] On the Overview, press **Run AI reschedule**: within 15 seconds, Late orders and Late penalty show numbers, the Production schedule fills with bars, and Cost by plan option appears.
 
-- [ ] On the Cost report, the stacked cost bars, baseline marker, savings row, and plain-text explanation render cleanly.
+- [ ] Production Gantt shows 4 plan tabs (`Minimum total cost` [Recommended], `Strict contract & VIP`, `Low changeover`, `SAP production plan` [Baseline]), a KPI strip, the whole plan as a timeline, the runs by day, and the Order outcomes table.
+
+- [ ] On Cost comparison, the stacked cost bars, baseline marker, savings row, and plain-text explanation render cleanly.
 
 ### Negotiation
 
@@ -156,7 +158,7 @@ A what-if override is a test change, such as a later deadline. It goes to the en
 
 3. Pick the same order, set 5, and press Add extension again. One row remains, showing +5 d.
 
-4. Under Priority weight, pick an order and press Add weight. The run bar now says 3 what-if overrides.
+4. Under Priority weight, pick an order and press Add weight. The line under Run AI reschedule now says 3 what-if overrides.
 
 5. Press the remove button on one row. The row goes away, and the counts drop by one.
 

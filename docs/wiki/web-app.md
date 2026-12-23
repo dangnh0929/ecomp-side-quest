@@ -12,11 +12,11 @@ How the planner app is built, the rules it follows, and how it was tested.
 
 - Engine contract (`src/contract/reschedule.py`): the request is the current day plus what-if overrides. The result is plan options with costs, runs, and order outcomes, plus a recommendation and an explanation. Both contracts reject unknown fields.
 
-- Engine entry point (`src/engine.py`): raises `EngineNotConnected` until the AI Lead builds it. Only that error becomes a 501.
+- Engine entry point (`src/engine.py`): calls the AI solver in `src/solver` since 2026-12-20. Only `EngineNotConnected` becomes a 501.
 
 - Backend (`src/api`): reloads the workbooks on every request, in about 0.05 seconds. It keeps no cache and no state.
 
-- Frontend (`frontend`): four pages: Daily feed (`#/feed`), Gantt board (`#/schedule`), Negotiation (`#/what-if`), and Cost report (`#/report`). Its data types come from the backend's API description, and a test catches any drift.
+- Frontend (`frontend`): five pages: Overview (`#/overview`, the start page), Materials and orders (`#/feed`), Production Gantt (`#/schedule`), Negotiation (`#/what-if`), and Cost comparison (`#/report`). Run AI reschedule sits in the header of every page. Its data types come from the backend's API description, and a test catches any drift.
 
 ## Visual design
 
@@ -30,11 +30,13 @@ The look is a calm, exact console for TV factory planners. It borrows from the p
 
 - Gantt colors (`frontend/src/lib/items.ts`): hue shows the screen size, shade shows the grade.
 
+- Timeline (`frontend/src/components/Timeline.tsx`): the plan as one bar per campaign, meaning back-to-back runs of one item on one line. The cobalt line is the current day, as on the ruler. Red marks are late PO arrivals.
+
 - 84-day ruler (`frontend/src/components/Horizon.tsx`): today in cobalt, a red dot on days when a late PO arrives.
 
 - Line lamps: green when running, red when down, grey with no calendar entry. Use the lamp for nothing else.
 
-- No sideways scroll: at 1440 px wide, no Daily feed table scrolls sideways. Extra facts go on a second line in a cell, not in a new column.
+- No sideways scroll: at 1440 px wide, no Materials and orders table scrolls sideways. Extra facts go on a second line in a cell, not in a new column.
 
 ## Day rules
 

@@ -1,21 +1,24 @@
-import { CalendarDays, ChartGantt, ChevronDown, ChevronLeft, ChevronRight, Handshake, Inbox, ReceiptText } from 'lucide-react'
+import { CalendarDays, ChartGantt, ChevronDown, ChevronLeft, ChevronRight, Handshake, LayoutDashboard, PackageSearch, ReceiptText } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api, asApiError, type ApiError, type DailySummary } from './api/client'
 import { Horizon } from './components/Horizon'
+import { RunButton, RunErrors } from './components/Run'
 import { Notice } from './components/ui'
 import { addDays, daysBetween, weekday } from './lib/dates'
 import { IDLE, type RunState } from './lib/run'
 import { NO_WHAT_IFS, pruneWhatIf, whatIfCount, type WhatIf as WhatIfs } from './lib/whatIf'
 import { DailyFeed } from './views/DailyFeed'
+import { Overview } from './views/Overview'
 import { Report } from './views/Report'
 import { Schedule } from './views/Schedule'
 import { WhatIf } from './views/WhatIf'
 
 const VIEWS = [
-  { id: 'feed', nav: 'Daily feed', Icon: Inbox, subtitle: 'SAP orders received and material delays, as known on the current day' },
-  { id: 'schedule', nav: 'Gantt board', Icon: ChartGantt, subtitle: 'AI replanning of the production lines from the current day' },
+  { id: 'overview', nav: 'Overview', Icon: LayoutDashboard, subtitle: 'Late material, the orders it puts at risk, and what replanning costs' },
+  { id: 'feed', nav: 'Materials and orders', Icon: PackageSearch, subtitle: 'SAP orders received and material delays, as known on the current day' },
+  { id: 'schedule', nav: 'Production Gantt', Icon: ChartGantt, subtitle: 'AI replanning of the production lines from the current day' },
   { id: 'what-if', nav: 'Negotiation', Icon: Handshake, subtitle: 'Test deadline extensions, material delays and priority weights against the plan' },
-  { id: 'report', nav: 'Cost report', Icon: ReceiptText, subtitle: 'The legacy SAP plan against the AI plan options' },
+  { id: 'report', nav: 'Cost comparison', Icon: ReceiptText, subtitle: 'The legacy SAP plan against the AI plan options' },
 ] as const
 
 function Mark() {
@@ -125,6 +128,7 @@ export default function App() {
   const onRun = loading || draftOutOfRange ? null : reschedule
   const whatIfs = whatIfCount(whatIf)
 
+  const latePoCount = lastGood?.inbound_pos.filter((po) => po.delay_days > 0).length ?? 0
   const lateArrivals = new Map<string, string[]>()
   for (const po of lastGood?.inbound_pos ?? []) {
     if (po.delay_days > 0) lateArrivals.set(po.eta_day, [...(lateArrivals.get(po.eta_day) ?? []), po.po_id])
@@ -167,10 +171,15 @@ export default function App() {
               key={v.id}
               href={`#/${v.id}`}
               aria-current={v.id === view.id ? 'page' : undefined}
-              className={`flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm whitespace-nowrap transition-colors duration-150 ${v.id === view.id ? 'bg-raised font-medium text-ink' : 'text-ink-2 hover:bg-canvas hover:text-ink'}`}
+              className={`flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm whitespace-nowrap transition-colors duration-150 ${v.id === view.id ? 'bg-accent-soft font-medium text-ink' : 'text-ink-2 hover:bg-canvas hover:text-ink'}`}
             >
-              <v.Icon size={16} strokeWidth={1.5} className={v.id === view.id ? 'text-ink' : 'text-ink-3'} aria-hidden />
+              <v.Icon size={16} strokeWidth={1.5} className={v.id === view.id ? 'text-accent' : 'text-ink-3'} aria-hidden />
               {v.nav}
+              {v.id === 'feed' && latePoCount > 0 && (
+                <span title={`${latePoCount} late POs`} className="ml-auto font-mono text-xs text-warn">
+                  {latePoCount}
+                </span>
+              )}
               {v.id === 'what-if' && whatIfs > 0 && <span className="ml-auto font-mono text-xs text-ink-3">{whatIfs}</span>}
             </a>
           ))}
@@ -184,14 +193,14 @@ export default function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-b border-line bg-surface">
-          <div className="mx-auto max-w-[1520px] px-8 pt-6 pb-4">
+          <div className="mx-auto max-w-[1520px] px-4 pt-6 pb-4 sm:px-8">
             <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
               <div className="min-w-0">
                 <h1 className="text-[28px] leading-9 font-medium tracking-[-0.01em]">{view.nav}</h1>
                 <p className="mt-1 text-sm text-ink-2">{view.subtitle}</p>
               </div>
-              <div className="flex flex-col items-end gap-1.5">
-                <div className="flex items-center gap-3">
+              <div className="flex flex-col gap-1.5 sm:items-end">
+                <div className="flex flex-wrap items-center gap-3">
                   {summary && (
                     <span className="font-mono text-xs text-ink-3">
                       Day {daysBetween(firstDay, summary.current_day) + 1} of {summary.horizon_days}
@@ -242,7 +251,12 @@ export default function App() {
                       <ChevronRight size={16} strokeWidth={1.5} aria-hidden />
                     </button>
                   </div>
+                  <RunButton running={runs.running} onRun={onRun} />
                 </div>
+                <p className="text-xs text-ink-3">
+                  {whatIfs === 0 ? 'No what-if overrides' : `${whatIfs} what-if override${whatIfs === 1 ? '' : 's'}`}
+                  {runs.latest && ` · last plan solved in ${runs.latest.result.solver_runtime_sec.toFixed(1)} s`}
+                </p>
                 {draftOutOfRange && (
                   <p className="text-xs text-bad">
                     Pick a day from {firstDay} to {lastDay}.
@@ -265,7 +279,7 @@ export default function App() {
           </div>
         </header>
 
-        <main key={view.id} className="enter mx-auto w-full max-w-[1520px] flex-1 space-y-6 px-8 py-6">
+        <main key={view.id} className="enter mx-auto w-full max-w-[1520px] flex-1 space-y-6 px-4 py-6 sm:px-8">
           {scenariosError && <Notice tone="error" title="Cannot list scenarios">{scenariosError.message}</Notice>}
           {scenarios?.length === 0 && (
             <Notice tone="info" title="No scenarios found">
@@ -278,10 +292,12 @@ export default function App() {
             </Notice>
           )}
           {!summary && !loadError && !scenariosError && scenarios?.length !== 0 && <p className="text-sm text-ink-3">Loading…</p>}
+          <RunErrors error={runs.error} />
+          {summary && view.id === 'overview' && <Overview summary={summary} runs={runs} />}
           {summary && view.id === 'feed' && <DailyFeed summary={summary} />}
-          {summary && view.id === 'schedule' && <Schedule summary={summary} runs={runs} whatIfs={whatIfs} onRun={onRun} />}
-          {summary && view.id === 'what-if' && <WhatIf summary={summary} whatIf={whatIf} onChange={setWhatIf} runs={runs} onRun={onRun} />}
-          {summary && view.id === 'report' && <Report runs={runs} whatIfs={whatIfs} onRun={onRun} />}
+          {summary && view.id === 'schedule' && <Schedule summary={summary} runs={runs} />}
+          {summary && view.id === 'what-if' && <WhatIf summary={summary} whatIf={whatIf} onChange={setWhatIf} runs={runs} />}
+          {summary && view.id === 'report' && <Report runs={runs} currentDay={summary.current_day} />}
         </main>
 
         <footer className="px-8 py-4 text-xs text-ink-3 lg:hidden">

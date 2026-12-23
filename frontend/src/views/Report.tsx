@@ -1,87 +1,34 @@
-import { RunBar } from '../components/RunBar'
+import { CostBars } from '../components/CostBars'
+import { NoPlan } from '../components/Run'
 import { Badge, Notice, Panel } from '../components/ui'
 import { deltaTone, KPI_ROWS, money } from '../lib/format'
 import type { RunState } from '../lib/run'
 import { whatIfCount } from '../lib/whatIf'
 
-const PARTS = [
-  { key: 'changeover_cost', label: 'Changeover', lead: 'bg-accent', quiet: 'bg-ink/55' },
-  { key: 'late_penalty_cost', label: 'Late penalty', lead: 'bg-accent/55', quiet: 'bg-ink/30' },
-  { key: 'holding_cost', label: 'Holding', lead: 'bg-accent/25', quiet: 'bg-ink/15' },
-] as const
-
-export function Report({ runs, whatIfs, onRun }: { runs: RunState; whatIfs: number; onRun: (() => void) | null }) {
+export function Report({ runs, currentDay }: { runs: RunState; currentDay: string }) {
   const run = runs.latest
-  if (!run) return <RunBar runs={runs} whatIfs={whatIfs} onRun={onRun} />
+  if (!run) return <NoPlan day={currentDay}>Run AI reschedule to compare the cost of each plan option.</NoPlan>
 
   const { options, currency, recommended_option_id } = run.result
   const baseline = options.find((option) => option.is_baseline)
-  const scale = Math.max(1, ...options.map((option) => option.kpis.total_cost))
-  const share = (value: number) => `${(value / scale) * 100}%`
   const cell = 'h-11 px-3 text-right tabular-nums whitespace-nowrap last:pr-5'
   const tint = (id: string) => (id === recommended_option_id ? 'bg-accent-soft/40' : '')
 
   return (
     <div className="space-y-6">
-      <RunBar runs={runs} whatIfs={whatIfs} onRun={onRun} />
       {!baseline && (
         <Notice tone="info" title="No baseline plan in this result">
           Savings appear once the engine also returns the legacy SAP plan as an option marked <code className="font-mono">is_baseline</code>.
         </Notice>
       )}
 
-      <Panel
-        title="Total cost by option"
-        subtitle="Each bar splits the plan's cost into changeover, late penalty and holding"
-        actions={
-          <span className="flex items-center gap-4 text-xs text-ink-2">
-            {PARTS.map((part) => (
-              <span key={part.key} className="flex items-center gap-1.5">
-                <span className={`size-2 rounded-sm ${part.quiet}`} />
-                {part.label}
-              </span>
-            ))}
-            {baseline && (
-              <span className="flex items-center gap-1.5">
-                <span className="h-3 border-l border-dashed border-ink" />
-                Baseline total
-              </span>
-            )}
-          </span>
-        }
-      >
-        <div className="space-y-3 pt-2">
-          {options.map((option) => {
-            const lead = option.option_id === recommended_option_id
-            return (
-              <div key={option.option_id} className="grid grid-cols-[300px_minmax(0,1fr)_140px] items-center gap-4">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className={`truncate text-sm ${lead ? 'font-medium text-ink' : 'text-ink-2'}`}>{option.label}</span>
-                  {lead && <Badge tone="accent">Recommended</Badge>}
-                </div>
-                <div className="relative h-7">
-                  <div className="flex h-full overflow-hidden rounded-md bg-canvas">
-                    {PARTS.map((part) => (
-                      <div
-                        key={part.key}
-                        title={`${part.label}: ${money(option.kpis[part.key], currency)}`}
-                        className={`h-full ${lead ? part.lead : part.quiet}`}
-                        style={{ width: share(option.kpis[part.key]) }}
-                      />
-                    ))}
-                  </div>
-                  {baseline && <div className="absolute -inset-y-1 border-l border-dashed border-ink" style={{ left: share(baseline.kpis.total_cost) }} />}
-                </div>
-                <span className={`text-right font-mono text-[13px] tabular-nums ${lead ? 'font-medium' : 'text-ink-2'}`}>{money(option.kpis.total_cost, currency)}</span>
-              </div>
-            )
-          })}
-        </div>
+      <Panel title="Total cost by option" subtitle="Each bar splits the plan's cost into changeover, late penalty and holding">
+        <CostBars run={run} />
       </Panel>
 
       <Panel
         flush
-        title="Cost comparison"
+        title="Cost breakdown"
         subtitle={`Plan for ${run.request.current_day} with ${whatIfCount(run.request)} what-if overrides. Solved in ${run.result.solver_runtime_sec.toFixed(1)} s.`}
       >
         <div className="overflow-x-auto">

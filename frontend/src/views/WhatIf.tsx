@@ -1,7 +1,6 @@
 import { X } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import type { DailySummary } from '../api/client'
-import { RunBar } from '../components/RunBar'
 import { INPUT, SECONDARY } from '../components/styles'
 import { DataTable, Panel, type Column } from '../components/ui'
 import { deltaTone, formatDelta, KPI_ROWS, type KpiRow } from '../lib/format'
@@ -38,7 +37,7 @@ function Overrides({ items, onRemove }: { items: { key: string; text: string }[]
   )
 }
 
-export function WhatIf({ summary, whatIf, onChange, runs, onRun }: { summary: DailySummary; whatIf: WhatIfs; onChange: (whatIf: WhatIfs) => void; runs: RunState; onRun: (() => void) | null }) {
+export function WhatIf({ summary, whatIf, onChange, runs }: { summary: DailySummary; whatIf: WhatIfs; onChange: (whatIf: WhatIfs) => void; runs: RunState }) {
   const [delay, setDelay] = useState({ po: '', eta: '' })
   const [extension, setExtension] = useState({ order: '', days: '1' })
   const [weight, setWeight] = useState({ order: '', multiplier: '2' })
@@ -166,8 +165,6 @@ export function WhatIf({ summary, whatIf, onChange, runs, onRun }: { summary: Da
           />
         </Panel>
       </div>
-
-      <RunBar runs={runs} whatIfs={whatIfCount(whatIf)} onRun={onRun} />
 
       {latest && (
         <Panel
