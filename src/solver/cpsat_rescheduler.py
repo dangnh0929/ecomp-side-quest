@@ -52,6 +52,7 @@ class ODMDataBundle:
     material_plan_updates: pd.DataFrame | None = None
     changeover_cost_table: pd.DataFrame | None = None
     cost_parameters: dict[str, str] = field(default_factory=dict)
+    partial_delivery_policy: str = "strict_shipment"
 
 
 def load_odm_bundle(
@@ -62,7 +63,9 @@ def load_odm_bundle(
     production_path: str | Path | None = None,
     materials_path: str | Path | None = None,
     economic_changeover_cost_usd: float | None = None,
+    changeover_cost_preset: str | None = None,
     enforce_full_shipments: bool = True,
+    partial_delivery_policy: str = "strict_shipment",
 ) -> ODMDataBundle:
     """Load ODM TV planning data from either ``data_2/*.xlsx`` or canonical CSV files.
 
@@ -84,7 +87,9 @@ def load_odm_bundle(
             production_path=production_path,
             materials_path=materials_path,
             economic_changeover_cost_usd=economic_changeover_cost_usd,
+            changeover_cost_preset=changeover_cost_preset,
             enforce_full_shipments=enforce_full_shipments,
+            partial_delivery_policy=partial_delivery_policy,
         )
         return ODMDataBundle(**payload)
 
@@ -364,6 +369,76 @@ def build_effective_shipments_table(bundle: ODMDataBundle) -> tuple[pd.DataFrame
             sh["eff_due_day"] = sh["ready_by_day"].astype(int).clip(lower=0)
         else:
             sh["eff_due_day"] = compute_effective_due_series(sh)
+
+        # Customer-rule extension:
+        # - partial_allowed == 1 (True): keep each shipment_id independently (evaluation_unit="shipment_id")
+        # - partial_allowed == 0 (False): collapse to 1 all-or-nothing evaluation unit per order_id
+        if getattr(bundle, "partial_delivery_policy", "strict_shipment") == "customer_rule":
+            part_mask = sh["partial_allowed"].astype(bool)
+            part_rows = sh[part_mask].copy()
+            part_rows["evaluation_unit"] = "shipment_id"
+
+            strict_sh = sh[~part_mask]
+            strict_order_rows: list[dict[str, Any]] = []
+            if not strict_sh.empty:
+                ord_meta_strict = orders_df.set_index("order_id") if not orders_df.empty else pd.DataFrame()
+                for oid_s, grp_s in strict_sh.groupby("order_id", sort=True):
+                    oid_str = str(oid_s)
+                    first_r = grp_s.iloc[0]
+                    if not ord_meta_strict.empty and oid_str in ord_meta_strict.index:
+                        om = ord_meta_strict.loc[oid_str]
+                        tot_q = int(om["qty"])
+                        etd_v = int(om.get("etd_day", om["due_day"]))
+                        rdy_v = int(om.get("ready_by_day", max(0, etd_v - int(om.get("testing_lead_days", 0)) - int(om.get("customs_lead_days", 0)))))
+                        ext_v = int(om.get("extension_days", 0))
+                        wm_v = float(om.get("weight_multiplier", 1.0))
+                        pw_v = int(om.get("priority_weight", first_r["priority_weight"]))
+                        lk_v = bool(om.get("strict_deadline_lock", False))
+                    else:
+                        tot_q = int(grp_s["ship_qty"].sum())
+                        etd_v = int(grp_s["etd_day"].max())
+                        rdy_v = int(grp_s["ready_by_day"].max()) if "ready_by_day" in grp_s.columns else int(grp_s["eff_due_day"].max())
+                        ext_v = int(grp_s["extension_days"].max())
+                        wm_v = float(grp_s["weight_multiplier"].max())
+                        pw_v = int(grp_s["priority_weight"].max())
+                        lk_v = bool(grp_s["strict_deadline_lock"].any())
+
+                    row_o = first_r.to_dict()
+                    row_o.update(
+                        {
+                            "shipment_id": oid_str,
+                            "order_id": oid_str,
+                            "ship_qty": tot_q,
+                            "qty": tot_q,
+                            "due_day": etd_v,
+                            "etd_day": etd_v,
+                            "ready_by_day": rdy_v,
+                            "eff_due_day": max(0, rdy_v),
+                            "partial_allowed": False,
+                            "evaluation_unit": "order_id",
+                            "extension_days": ext_v,
+                            "weight_multiplier": wm_v,
+                            "priority_weight": pw_v,
+                            "strict_deadline_lock": lk_v,
+                        }
+                    )
+                    strict_order_rows.append(row_o)
+
+            parts_list = []
+            if not part_rows.empty:
+                parts_list.append(part_rows)
+            if strict_order_rows:
+                parts_list.append(pd.DataFrame(strict_order_rows))
+            combined = (
+                pd.concat(parts_list, ignore_index=True)
+                .sort_values(["eff_due_day", "etd_day", "shipment_id"])
+                .reset_index(drop=True)
+                if parts_list
+                else sh.iloc[0:0].copy()
+            )
+            return combined, True
+
+        sh["evaluation_unit"] = "shipment_id"
         return sh.reset_index(drop=True), True
 
     # Synthesize 1-to-1 shipment table from orders_df for backward-compatible CSV datasets
@@ -1250,6 +1325,12 @@ def solve_cpsat_schedule(
             .drop(columns=["_past_due"])
             .reset_index(drop=True)
         )
+        avg_chg_cost_ws = (
+            sum(chg_cost_usd_map.values()) / len(chg_cost_usd_map)
+            if chg_cost_usd_map
+            else 0.0
+        )
+        use_campaign_ws = bool(avg_chg_cost_ws >= 500.0)
         ws_res = _run_greedy_two_stage_dispatcher(
             bundle=bundle,
             sorted_orders=ws_ships,
@@ -1263,7 +1344,7 @@ def solve_cpsat_schedule(
             use_effective_due=True,
             lot_size=L,
             separate_late_pass=True,
-            prefer_campaign_batching=True,
+            prefer_campaign_batching=use_campaign_ws,
         )
         effective_warm_start_df = ws_res.schedule_df
 

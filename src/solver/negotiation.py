@@ -53,6 +53,7 @@ def _clone_bundle_with_orders(
         material_plan_updates=bundle.material_plan_updates,
         changeover_cost_table=bundle.changeover_cost_table,
         cost_parameters=bundle.cost_parameters,
+        partial_delivery_policy=bundle.partial_delivery_policy,
     )
 
 

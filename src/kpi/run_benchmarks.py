@@ -33,7 +33,11 @@ import numpy as np
 import pandas as pd
 
 from src.kpi.evaluator import EvaluationReport, evaluate_schedule
-from src.solver.baselines import run_fcfs_baseline, run_sap_static_baseline
+from src.solver.baselines import (
+    run_edd_baseline,
+    run_fcfs_baseline,
+    run_sap_static_baseline,
+)
 from src.solver.cpsat_rescheduler import (
     ODMDataBundle,
     SCENARIO_PRESETS,
@@ -958,18 +962,325 @@ def freeze_all_benchmarks(
     return headline
 
 
+def _evaluate_methods_with_edd(
+    bundle: ODMDataBundle,
+    *,
+    scenario_id: str,
+    scenario_label: str,
+    assumption_tag: str,
+    t0: int = 5,
+    max_time_in_seconds: float = 3.5,
+    include_sap_ref: bool = True,
+) -> list[dict[str, Any]]:
+    """Run Rule-Based FCFS, Rule-Based EDD, AI Options A/B/C (and optional SAP ref) on ``bundle``."""
+    H = int(bundle.horizon_days or (int(bundle.orders["due_day"].max()) + 1))
+    if bundle.shipments is not None and not bundle.shipments.empty and "etd_day" in bundle.shipments.columns:
+        H = max(H, int(bundle.shipments["etd_day"].max()) + 1)
+
+    realized_po = compute_effective_po_arrivals(
+        po_df=bundle.po_arrivals,
+        arrival_mode="planned",
+        t0=t0,
+        disruption_delays=None,
+        use_ml_risk_buffer=False,
+    )
+
+    fcfs_res = run_fcfs_baseline(
+        bundle=bundle,
+        arrival_mode="planned",
+        t0=t0,
+        horizon_days=H,
+    )
+    edd_res = run_edd_baseline(
+        bundle=bundle,
+        arrival_mode="planned",
+        t0=t0,
+        horizon_days=H,
+        use_effective_due=True,
+    )
+    sap_res = (
+        run_sap_static_baseline(
+            bundle=bundle,
+            arrival_mode="planned",
+            t0=t0,
+            horizon_days=H,
+            simulate_realized_delays=True,
+            use_production_plan=True,
+        )
+        if include_sap_ref
+        else None
+    )
+
+    eff_L = select_auto_lot_size(bundle, lot_size=None, horizon_days=H)
+
+    def _solve_opt(opt_key: str) -> tuple[str, ScheduleResult]:
+        w = replace(SCENARIO_PRESETS[opt_key], arrival_mode="planned")
+        res = solve_cpsat_schedule(
+            bundle=bundle,
+            weights=w,
+            t0=t0,
+            horizon_days=H,
+            baseline_schedule_df=None,
+            disruption_delays=None,
+            max_time_in_seconds=max_time_in_seconds,
+            num_workers=3,
+            lot_size=eff_L,
+            relative_gap_limit=0.01,
+            use_ml_risk_buffer=False,
+        )
+        return opt_key, res
+
+    opt_results: dict[str, ScheduleResult] = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for k, r in pool.map(_solve_opt, ("Option A", "Option B", "Option C")):
+            opt_results[k] = r
+
+    fcfs_rep = evaluate_schedule(fcfs_res, bundle, realized_po_df=realized_po)
+    edd_rep = evaluate_schedule(edd_res, bundle, realized_po_df=realized_po)
+    sap_rep = evaluate_schedule(sap_res, bundle, realized_po_df=realized_po) if sap_res is not None else None
+
+    fcfs_cost = float(fcfs_rep.kpi_summary["Total_Disruption_Cost_USD"])
+    edd_cost = float(edd_rep.kpi_summary["Total_Disruption_Cost_USD"])
+    sap_cost = float(sap_rep.kpi_summary["Total_Disruption_Cost_USD"]) if sap_rep is not None else None
+    fcfs_otd = float(fcfs_rep.kpi_summary["OTD_Pct"])
+    edd_otd = float(edd_rep.kpi_summary["OTD_Pct"])
+
+    ordered_items: list[tuple[str, ScheduleResult, EvaluationReport]] = [
+        ("FCFS", fcfs_res, fcfs_rep),
+        ("EDD", edd_res, edd_rep),
+    ]
+    if sap_res is not None and sap_rep is not None:
+        ordered_items.append(("SAP Static (Ref)", sap_res, sap_rep))
+
+    for opt_code in ("Option A", "Option B", "Option C"):
+        res_m = opt_results[opt_code]
+        rep_m = evaluate_schedule(
+            res_m,
+            bundle,
+            realized_po_df=realized_po,
+            baseline_schedule_df=edd_res.schedule_df,
+            sap_total_cost_usd=sap_cost,
+        )
+        ordered_items.append((opt_code, res_m, rep_m))
+
+    avg_chg_cost = round(float(bundle.lines["changeover_cost"].mean()), 2) if not bundle.lines.empty else 0.0
+    rows: list[dict[str, Any]] = []
+    for code, res_m, rep_m in ordered_items:
+        ks = rep_m.kpi_summary
+        tot_cost = float(ks["Total_Disruption_Cost_USD"])
+        otd_v = float(ks["OTD_Pct"])
+        saved_fcfs = round(fcfs_cost - tot_cost, 2)
+        saved_fcfs_pct = round(100.0 * saved_fcfs / fcfs_cost, 2) if fcfs_cost > 0 else 0.0
+        saved_edd = round(edd_cost - tot_cost, 2)
+        saved_edd_pct = round(100.0 * saved_edd / edd_cost, 2) if edd_cost > 0 else 0.0
+        rows.append(
+            {
+                "scenario_id": scenario_id,
+                "scenario_label": scenario_label,
+                "changeover_assumption": assumption_tag,
+                "changeover_cost_per_switch_usd": avg_chg_cost,
+                "evaluation_policy": str(ks.get("Evaluation_Policy", bundle.partial_delivery_policy)),
+                "method": str(ks["Scenario"]),
+                "short_code": code,
+                "status": str(res_m.status),
+                "lot_size": int(res_m.lot_size),
+                "OTD_Pct": otd_v,
+                "Shipment_OTD_Pct": float(ks.get("Shipment_OTD_Pct", otd_v)),
+                "On_Time_Units_or_Count": int(ks.get("On_Time_Shipments", 0)),
+                "Total_Eval_Units": int(ks.get("Total_Shipments", 0)),
+                "VIP_OTD_Pct": float(ks["VIP_OTD_Pct"]),
+                "STD_OTD_Pct": float(ks["STD_OTD_Pct"]),
+                "ECO_OTD_Pct": float(ks["ECO_OTD_Pct"]),
+                "Total_Disruption_Cost_USD": tot_cost,
+                "Changeover_Cost_USD": float(ks["Changeover_Cost_USD"]),
+                "SLA_Penalty_Cost_USD": float(ks["SLA_Penalty_Cost_USD"]),
+                "Holding_Cost_USD": float(ks["Holding_Cost_USD"]),
+                "Total_Changeovers": int(ks["Total_Changeovers"]),
+                "Weekly_Target_Attainment_Pct": float(ks.get("Weekly_Target_Attainment_Pct", 0.0)),
+                "Solver_Runtime_Sec": float(ks["Solver_Runtime_Sec"]),
+                "Cost_Saved_vs_FCFS_USD": saved_fcfs,
+                "Cost_Saved_Pct_vs_FCFS": saved_fcfs_pct,
+                "Cost_Saved_vs_EDD_USD": saved_edd,
+                "Cost_Saved_Pct_vs_EDD": saved_edd_pct,
+                "OTD_Gain_vs_FCFS_pp": round(otd_v - fcfs_otd, 2),
+                "OTD_Gain_vs_EDD_pp": round(otd_v - edd_otd, 2),
+            }
+        )
+    return rows
+
+
+def run_data_lead_extension_benchmarks(
+    output_dir: str | Path = "report/tables",
+    data2_dir: str | Path = "data_2",
+    t0: int = 5,
+) -> dict[str, Any]:
+    """Run non-destructive Data Lead extension experiments and export additive CSVs + summary.
+
+    Covers all 3 additive Data Lead requests without modifying existing frozen v2.1 tables:
+      1. Direct-labor changeover cost reference sweep: Low ($13), Medium ($26), High ($39),
+         per-line sheet ($12.58-$39.30), compared alongside Full Economic ($17,000).
+      2. Conditional ``partial_allowed`` evaluation comparison: ``customer_rule``
+         (``partial_allowed=1`` per ``shipment_id``; ``partial_allowed=0`` per ``order_id``
+         all-or-nothing) vs. existing ``strict_shipment``.
+      3. Rule-based ``FCFS`` & ``EDD`` baselines vs. AI Optimization with ``production_plan``
+         evaluated strictly as a weekly reference target (``Weekly_Target_Attainment_Pct``).
+    """
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    # 1. Changeover Cost Sensitivity Sweep (Low $13 / Medium $26 / High $39 / Sheet / Full $17,000)
+    chg_rows: list[dict[str, Any]] = []
+    chg_configs = [
+        ("Direct_Labor_Low_13USD", "Direct Labor Reference — Low ($13/switch)", "direct_labor_only_reference", "direct_labor_low"),
+        ("Direct_Labor_Medium_26USD", "Direct Labor Reference — Medium ($26/switch)", "direct_labor_only_reference", "direct_labor_medium"),
+        ("Direct_Labor_High_39USD", "Direct Labor Reference — High ($39/switch)", "direct_labor_only_reference", "direct_labor_high"),
+        ("Direct_Labor_Sheet_12_39USD", "Direct Labor Reference — Per-Line Sheet ($12.58-$39.30)", "direct_labor_only_reference", "direct_labor_sheet"),
+        ("Full_Economic_17000USD", "Full Economic Changeover Cost ($17,000/switch)", "full_economic_cost", "economic"),
+    ]
+    for sc_id, sc_lbl, assump_tag, preset in chg_configs:
+        b = load_odm_bundle(
+            data2_dir,
+            changeover_cost_preset=preset,
+            partial_delivery_policy="customer_rule",
+        )
+        po_upd, _ = apply_observed_material_updates(b.po_arrivals, b.material_plan_updates, current_day=t0)
+        b.po_arrivals = po_upd
+        chg_rows.extend(
+            _evaluate_methods_with_edd(
+                b,
+                scenario_id=sc_id,
+                scenario_label=sc_lbl,
+                assumption_tag=assump_tag,
+                t0=t0,
+                max_time_in_seconds=3.5,
+                include_sap_ref=True,
+            )
+        )
+    chg_df = pd.DataFrame(chg_rows)
+    chg_csv = out_path / "benchmark_changeover_sensitivity.csv"
+    chg_df.to_csv(chg_csv, index=False)
+
+    # 2. Partial Delivery Policy Comparison (customer_rule vs. strict_shipment)
+    pol_rows: list[dict[str, Any]] = []
+    for preset, cost_lbl, assump_tag in (
+        ("direct_labor_medium", "Direct Labor Medium ($26)", "direct_labor_only_reference"),
+        ("economic", "Full Economic ($17,000)", "full_economic_cost"),
+    ):
+        for pol in ("customer_rule", "strict_shipment"):
+            b = load_odm_bundle(
+                data2_dir,
+                changeover_cost_preset=preset,
+                partial_delivery_policy=pol,
+            )
+            po_upd, _ = apply_observed_material_updates(b.po_arrivals, b.material_plan_updates, current_day=t0)
+            b.po_arrivals = po_upd
+            pol_rows.extend(
+                _evaluate_methods_with_edd(
+                    b,
+                    scenario_id=f"{pol}_{preset}",
+                    scenario_label=f"{pol} | {cost_lbl}",
+                    assumption_tag=assump_tag,
+                    t0=t0,
+                    max_time_in_seconds=3.5,
+                    include_sap_ref=True,
+                )
+            )
+    pol_df = pd.DataFrame(pol_rows)
+    pol_csv = out_path / "benchmark_partial_policy_comparison.csv"
+    pol_df.to_csv(pol_csv, index=False)
+
+    # 3. Rule-Based FCFS & EDD vs. AI Optimization (production_plan as weekly reference target only)
+    fcfs_edd_df = chg_df[
+        chg_df["short_code"].isin(["FCFS", "EDD", "Option A", "Option B", "Option C"])
+    ].copy()
+    fcfs_edd_csv = out_path / "benchmark_fcfs_edd_vs_ai.csv"
+    fcfs_edd_df.to_csv(fcfs_edd_csv, index=False)
+
+    # 4. Write concise Markdown summary
+    md_lines = [
+        "# Extension Benchmark Summary (Data Lead Requests — Non-Destructive Extension)",
+        "",
+        "> **Note:** Direct-labor scenarios (`$13` Low / `$26` Medium / `$39` High / `$12.58–$39.30` sheet) are "
+        "treated strictly as **reference assumptions (direct labor only)** alongside the full economic changeover cost (`$17,000/switch`). "
+        "`input_production -> production_plan` is evaluated strictly as an aggregated **weekly reference target** (`Weekly_Target_Attainment_Pct`), "
+        "while rule-based **FCFS** and **EDD** serve as the primary performance baselines.",
+        "",
+        "## 1. Changeover Cost Sensitivity (`customer_rule` Policy, Official `data_2`, `t0=5`)",
+        "",
+        "| Changeover Scenario | Method | OTD% | Total Cost (USD) | Changeover Cost | SLA Penalty | Switches | Weekly Target Attain% | Saved vs. FCFS | Saved vs. EDD |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for r in chg_df[chg_df["short_code"].isin(["FCFS", "EDD", "Option B"])].itertuples(index=False):
+        md_lines.append(
+            f"| {r.scenario_label} | {r.short_code} | {r.OTD_Pct:.2f}% | \\${r.Total_Disruption_Cost_USD:,.2f} "
+            f"| \\${r.Changeover_Cost_USD:,.2f} | \\${r.SLA_Penalty_Cost_USD:,.2f} | {int(r.Total_Changeovers)} "
+            f"| {r.Weekly_Target_Attainment_Pct:.2f}% | \\${r.Cost_Saved_vs_FCFS_USD:,.2f} ({r.Cost_Saved_Pct_vs_FCFS:+.1f}%) "
+            f"| \\${r.Cost_Saved_vs_EDD_USD:,.2f} ({r.Cost_Saved_Pct_vs_EDD:+.1f}%) |"
+        )
+
+    md_lines.extend(
+        [
+            "",
+            "## 2. Partial Delivery Evaluation Policy Comparison (`customer_rule` vs. `strict_shipment`, `Option B`)",
+            "",
+            "| Policy & Cost Regime | Method | Eval Units | OTD% | SLA Penalty (USD) | Total Cost (USD) | Switches |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
+    for r in pol_df[pol_df["short_code"].isin(["FCFS", "EDD", "Option B"])].itertuples(index=False):
+        md_lines.append(
+            f"| {r.scenario_label} | {r.short_code} | {int(r.Total_Eval_Units)} | {r.OTD_Pct:.2f}% "
+            f"| \\${r.SLA_Penalty_Cost_USD:,.2f} | \\${r.Total_Disruption_Cost_USD:,.2f} | {int(r.Total_Changeovers)} |"
+        )
+
+    summary_md = out_path / "EXTENSION_BENCHMARK_SUMMARY.md"
+    summary_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+
+    return {
+        "changeover_sensitivity_csv": str(chg_csv),
+        "partial_policy_comparison_csv": str(pol_csv),
+        "fcfs_edd_vs_ai_csv": str(fcfs_edd_csv),
+        "summary_md": str(summary_md),
+        "rows_changeover": int(len(chg_df)),
+        "rows_policy": int(len(pol_df)),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Day 5 ODM TV AI-APS automated benchmark suite.")
     parser.add_argument("--output-dir", default="report/tables", help="Directory for frozen CSV tables.")
     parser.add_argument("--data2-dir", default="data_2", help="Path to official data_2 Excel directory.")
     parser.add_argument("--rolling-days", type=int, default=30, help="Number of rolling simulation days.")
+    parser.add_argument(
+        "--extensions-only",
+        action="store_true",
+        help="Run only the additive Data Lead extension benchmarks (without overwriting core frozen CSVs).",
+    )
+    parser.add_argument(
+        "--with-extensions",
+        action="store_true",
+        help="Also run the additive Data Lead extension benchmarks after the core suite.",
+    )
     args = parser.parse_args()
+
+    if args.extensions_only:
+        ext_summary = run_data_lead_extension_benchmarks(
+            output_dir=args.output_dir,
+            data2_dir=args.data2_dir,
+        )
+        print(json.dumps(ext_summary, indent=2))
+        return
 
     headline = freeze_all_benchmarks(
         output_dir=args.output_dir,
         data2_dir=args.data2_dir,
         rolling_days=args.rolling_days,
     )
+    if args.with_extensions:
+        headline["data_lead_extensions"] = run_data_lead_extension_benchmarks(
+            output_dir=args.output_dir,
+            data2_dir=args.data2_dir,
+        )
     print(json.dumps(headline, indent=2))
 
 
