@@ -91,7 +91,9 @@ def _load_bundle_cached(
     production_path: str | Path | None = None,
     materials_path: str | Path | None = None,
     economic_changeover_cost_usd: float | None = None,
+    changeover_cost_preset: str | None = None,
     enforce_full_shipments: bool = True,
+    partial_delivery_policy: str = "strict_shipment",
 ) -> ODMDataBundle:
     """Load an ODMDataBundle and return a fresh isolated copy so callers never mutate cache."""
     key = (
@@ -101,7 +103,9 @@ def _load_bundle_cached(
         _path_mtime_sig(production_path),
         _path_mtime_sig(materials_path),
         None if economic_changeover_cost_usd is None else round(float(economic_changeover_cost_usd), 4),
+        changeover_cost_preset,
         bool(enforce_full_shipments),
+        str(partial_delivery_policy),
     )
     if key not in _BUNDLE_CACHE:
         _BUNDLE_CACHE[key] = load_odm_bundle(
@@ -111,7 +115,9 @@ def _load_bundle_cached(
             production_path=production_path,
             materials_path=materials_path,
             economic_changeover_cost_usd=economic_changeover_cost_usd,
+            changeover_cost_preset=changeover_cost_preset,
             enforce_full_shipments=enforce_full_shipments,
+            partial_delivery_policy=partial_delivery_policy,
         )
     cached = _BUNDLE_CACHE[key]
     return ODMDataBundle(
@@ -139,6 +145,7 @@ def _load_bundle_cached(
             else None
         ),
         cost_parameters=copy.deepcopy(cached.cost_parameters),
+        partial_delivery_policy=cached.partial_delivery_policy,
     )
 
 
@@ -520,7 +527,9 @@ def get_daily_summary(
     production_path: str | Path | None = None,
     materials_path: str | Path | None = None,
     economic_changeover_cost_usd: float | None = None,
+    changeover_cost_preset: str | None = None,
     enforce_full_shipments: bool = True,
+    partial_delivery_policy: str = "strict_shipment",
 ) -> dict[str, Any]:
     """Return a fast JSON-serializable daily overview for Web App Dashboard / Intake Console."""
     bundle = _load_bundle_cached(
@@ -530,7 +539,9 @@ def get_daily_summary(
         production_path=production_path,
         materials_path=materials_path,
         economic_changeover_cost_usd=economic_changeover_cost_usd,
+        changeover_cost_preset=changeover_cost_preset,
         enforce_full_shipments=enforce_full_shipments,
+        partial_delivery_policy=partial_delivery_policy,
     )
     po_df, active_alerts = apply_observed_material_updates(
         bundle.po_arrivals, bundle.material_plan_updates, current_day=current_day
@@ -598,6 +609,8 @@ def run_daily_reschedule(
     materials_path: str | Path | None = None,
     economic_changeover_cost_usd: float | None = None,
     enforce_full_shipments: bool = True,
+    changeover_cost_preset: str | None = None,
+    partial_delivery_policy: str = "strict_shipment",
     strict_locks: set[str] | list[str] | dict[str, bool] | None = None,
     selected_option: str = "Option B",
     horizon_days: int | None = None,
@@ -644,7 +657,9 @@ def run_daily_reschedule(
         production_path=production_path,
         materials_path=materials_path,
         economic_changeover_cost_usd=economic_changeover_cost_usd,
+        changeover_cost_preset=changeover_cost_preset,
         enforce_full_shipments=enforce_full_shipments,
+        partial_delivery_policy=partial_delivery_policy,
     )
     t0 = max(0, int(current_day))
 

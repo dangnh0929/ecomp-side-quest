@@ -578,18 +578,18 @@ def run_sap_static_baseline(
     baseline_schedule_df: pd.DataFrame | None = None,
     disruption_delays: dict[str, int] | None = None,
     simulate_realized_delays: bool = True,
+    use_production_plan: bool = True,
 ) -> ScheduleResult:
     """Original SAP Production Plan / Legacy SAP Static Baseline (``SAP Static``).
 
     Follows the finalized v2.1 Data Contract rule:
-      1. When ``bundle.production_plan`` is populated (``input_production.xlsx -> production_plan``),
-         executes the **Original SAP Production Plan** directly by releasing weekly planned FG buckets
-         (and upstream BOM SF requirements) across active ``line_calendar`` workdays under nominal
-         planned material arrivals.
-      2. When ``bundle.production_plan`` is absent (legacy CSV datasets), falls back to static
-         SAP MRP order sequencing (raw ``etd_day`` / ``due_day`` ascending, ties broken by total
-         client order volume descending, ignoring pre-ship QC/customs buffers and ``~$17,000``
-         changeover batching).
+      1. When ``use_production_plan=True`` (default) and ``bundle.production_plan`` is populated
+         (``input_production.xlsx -> production_plan``), executes the **Original SAP Production Plan**
+         directly by releasing weekly planned FG buckets across active ``line_calendar`` workdays.
+      2. When ``use_production_plan=False`` (treating ``production_plan`` strictly as a weekly
+         reference target) or ``bundle.production_plan`` is absent, uses static SAP MRP order
+         sequencing (raw ``etd_day`` / ``due_day`` ascending, ties broken by total client order
+         volume descending, ignoring pre-ship QC/customs buffers and changeover batching).
       3. When ``simulate_realized_delays=True`` and upstream raw material delays exist
          (``reported_delay_days != 0`` or ``disruption_delays``), simulates realized shop-floor
          execution via ``simulate_realized_execution()`` against actual delayed PO arrivals.
@@ -597,7 +597,11 @@ def run_sap_static_baseline(
     start_wall = time.perf_counter()
 
     orders_df = bundle.orders.copy()
-    has_prod_plan = bundle.production_plan is not None and not bundle.production_plan.empty
+    has_prod_plan = (
+        bool(use_production_plan)
+        and bundle.production_plan is not None
+        and not bundle.production_plan.empty
+    )
     scenario_label = (
         "Original SAP Production Plan (Baseline)"
         if has_prod_plan
@@ -713,8 +717,9 @@ def run_fcfs_baseline(
     baseline_schedule_df: pd.DataFrame | None = None,
     disruption_delays: dict[str, int] | None = None,
 ) -> ScheduleResult:
-    """Baseline 1: First-Come, First-Served (ascending order_id sequence)."""
-    sorted_orders = bundle.orders.sort_values("order_id", ascending=True).reset_index(drop=True)
+    """Baseline 1: First-Come, First-Served (ascending order_day / order_id sequence)."""
+    sort_cols = ["order_day", "order_id"] if "order_day" in bundle.orders.columns else ["order_id"]
+    sorted_orders = bundle.orders.sort_values(sort_cols, ascending=True).reset_index(drop=True)
     return _run_greedy_two_stage_dispatcher(
         bundle=bundle,
         sorted_orders=sorted_orders,
@@ -726,6 +731,47 @@ def run_fcfs_baseline(
         horizon_days=horizon_days,
         baseline_schedule_df=baseline_schedule_df,
         disruption_delays=disruption_delays,
+    )
+
+
+def run_edd_baseline(
+    bundle: ODMDataBundle,
+    po_predictions: pd.DataFrame | None = None,
+    arrival_mode: ArrivalMode = "planned",
+    t0: int = 0,
+    horizon_days: int | None = None,
+    baseline_schedule_df: pd.DataFrame | None = None,
+    disruption_delays: dict[str, int] | None = None,
+    use_effective_due: bool = True,
+) -> ScheduleResult:
+    """Pure Rule-Based Earliest Due Date (EDD) Dispatching (no VIP tier override).
+
+    Sorts orders strictly by earliest deadline (``ready_by_day`` when ``use_effective_due=True``,
+    otherwise ``etd_day`` / ``due_day``) ascending, breaking ties by ``order_id``.
+    """
+    sorted_orders = bundle.orders.copy()
+    if use_effective_due and "ready_by_day" in sorted_orders.columns:
+        due_col = "ready_by_day"
+    elif "etd_day" in sorted_orders.columns:
+        due_col = "etd_day"
+    else:
+        due_col = "due_day"
+    sorted_orders = sorted_orders.sort_values(
+        by=[due_col, "order_id"],
+        ascending=[True, True],
+    ).reset_index(drop=True)
+    return _run_greedy_two_stage_dispatcher(
+        bundle=bundle,
+        sorted_orders=sorted_orders,
+        scenario_name="Baseline: Rule-Based EDD",
+        short_code="EDD",
+        po_predictions=po_predictions,
+        arrival_mode=arrival_mode,
+        t0=t0,
+        horizon_days=horizon_days,
+        baseline_schedule_df=baseline_schedule_df,
+        disruption_delays=disruption_delays,
+        use_effective_due=use_effective_due,
     )
 
 
@@ -812,14 +858,25 @@ def run_all_baselines(
     disruption_delays: dict[str, int] | None = None,
     max_time_in_seconds: float = 10.0,
     include_sap_static: bool = False,
+    include_edd: bool = False,
 ) -> dict[str, ScheduleResult]:
-    """Execute canonical benchmark baselines (optionally including Legacy SAP Static)."""
+    """Execute canonical benchmark baselines (optionally including Legacy SAP Static and pure EDD)."""
     out: dict[str, ScheduleResult] = {}
     if include_sap_static:
         out["SAP Static"] = run_sap_static_baseline(
             bundle=bundle,
             po_predictions=po_predictions,
             arrival_mode="planned",
+            t0=t0,
+            horizon_days=horizon_days,
+            baseline_schedule_df=baseline_schedule_df,
+            disruption_delays=disruption_delays,
+        )
+    if include_edd:
+        out["EDD"] = run_edd_baseline(
+            bundle=bundle,
+            po_predictions=po_predictions,
+            arrival_mode="p50",
             t0=t0,
             horizon_days=horizon_days,
             baseline_schedule_df=baseline_schedule_df,

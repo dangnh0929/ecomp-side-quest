@@ -117,6 +117,19 @@ DEFAULT_MAX_EXTENSION_DAYS: int = 3
 DEFAULT_CHANGEOVER_MIN: int = 40
 DEFAULT_SUPPORTED_SIZES: str = "43,50,55,65"
 
+# Reference changeover cost presets:
+# - "economic": Full economic switching cost (~$17,000/switch incl. downtime & opportunity cost)
+# - "direct_labor_*": Direct labor only reference assumptions ($13 Low / $26 Medium / $39 High / sheet $12.58-$39.30)
+CHANGEOVER_COST_PRESETS: dict[str, float] = {
+    "economic": DEFAULT_CHANGEOVER_COST_USD,
+    "direct_labor_sheet": 0.0,
+    "direct_labor_low": 13.0,
+    "direct_labor_medium": 26.0,
+    "direct_labor_high": 39.0,
+}
+
+VALID_PARTIAL_DELIVERY_POLICIES: tuple[str, ...] = ("strict_shipment", "customer_rule")
+
 
 FALLBACK_SCENARIO_DIR = Path("data") / "scenarios" / "example"
 
@@ -358,7 +371,9 @@ def load_data2_excel_tables(
     production_path: str | Path | None = None,
     materials_path: str | Path | None = None,
     economic_changeover_cost_usd: float | None = None,
+    changeover_cost_preset: str | None = None,
     enforce_full_shipments: bool = True,
+    partial_delivery_policy: str = "strict_shipment",
 ) -> dict[str, Any]:
     """Read and normalize all 4 official ``data_2/*.xlsx`` workbooks into canonical DataFrames.
 
@@ -372,15 +387,40 @@ def load_data2_excel_tables(
         are refreshed daily or weekly.
     economic_changeover_cost_usd:
         Configurable economic changeover cost in USD (incorporating downtime/opportunity cost,
-        calibrated around ``~$17,000`` per switch). When ``None``, automatically reads
-        ``economic_changeover_cost_usd`` / ``changeover_cost_usd`` from ``cost_parameters`` if
-        present, uses ``changeover_cost.cost_per_changeover_usd`` if already ``>= $1,000``, or
-        defaults to ``DEFAULT_CHANGEOVER_COST_USD`` (``$17,000.0``). Pass ``0.0`` (or negative)
-        to price switches strictly at direct labor cost only.
+        calibrated around ``~$17,000`` per switch). When ``None``, resolves ``changeover_cost_preset``
+        if provided, otherwise reads ``economic_changeover_cost_usd`` / ``changeover_cost_usd``
+        from ``cost_parameters`` if present, uses ``changeover_cost.cost_per_changeover_usd`` if
+        already ``>= $1,000``, or defaults to ``DEFAULT_CHANGEOVER_COST_USD`` (``$17,000.0``).
+        Pass ``0.0`` (or negative) to price switches strictly at direct labor cost only.
+    changeover_cost_preset:
+        Optional named preset from ``CHANGEOVER_COST_PRESETS`` (``"economic"``,
+        ``"direct_labor_sheet"``, ``"direct_labor_low"`` [$13], ``"direct_labor_medium"`` [$26],
+        ``"direct_labor_high"`` [$39]). Ignored if ``economic_changeover_cost_usd`` is explicitly set.
     enforce_full_shipments:
-        When True (official v2.1 rule), sets ``partial_allowed = False`` (``0``) across shipments
-        so OTD and SLA penalties enforce 100% full shipment delivery per ``shipment_id``.
+        When True and ``partial_delivery_policy == "strict_shipment"`` (existing v2.1 default),
+        sets ``partial_allowed = False`` (``0``) across all shipments so OTD and SLA penalties
+        enforce 100% full shipment delivery per ``shipment_id``.
+    partial_delivery_policy:
+        Controls how ``customers.partial_allowed`` is evaluated:
+          - ``"strict_shipment"`` (default): existing v2.1 behavior (all shipments binary full-shipment
+            when ``enforce_full_shipments=True``).
+          - ``"customer_rule"``: honors ``customers.partial_allowed`` per customer — when ``1``,
+            evaluates OTD and late penalties per ``shipment_id`` independently; when ``0``,
+            evaluates OTD and late penalties per ``order_id`` using a strict all-or-nothing rule.
     """
+    if partial_delivery_policy not in VALID_PARTIAL_DELIVERY_POLICIES:
+        raise ValueError(
+            f"Unsupported partial_delivery_policy '{partial_delivery_policy}'. "
+            f"Expected one of {VALID_PARTIAL_DELIVERY_POLICIES}."
+        )
+    if economic_changeover_cost_usd is None and changeover_cost_preset is not None:
+        preset_key = str(changeover_cost_preset).strip().lower()
+        if preset_key not in CHANGEOVER_COST_PRESETS:
+            raise ValueError(
+                f"Unsupported changeover_cost_preset '{changeover_cost_preset}'. "
+                f"Expected one of {tuple(CHANGEOVER_COST_PRESETS.keys())}."
+            )
+        economic_changeover_cost_usd = CHANGEOVER_COST_PRESETS[preset_key]
     ctx_path, ord_path, prd_path, mat_path = resolve_data2_workbook_paths(
         data_dir,
         context_path=context_path,
@@ -653,7 +693,11 @@ def load_data2_excel_tables(
         else:
             test_days, customs_days, pen_usd, min_svc, seg, cust_partial = 0, 0, 2.0, 0.9, "MEDIUM", True
 
-        eff_partial = False if enforce_full_shipments else cust_partial
+        eff_partial = (
+            cust_partial
+            if partial_delivery_policy == "customer_rule"
+            else (False if enforce_full_shipments else cust_partial)
+        )
 
         order_rows.append(
             {
@@ -728,7 +772,11 @@ def load_data2_excel_tables(
             is_neg = True
             max_ext = max_ext_days_cfg
 
-        eff_partial = False if enforce_full_shipments else cust_partial
+        eff_partial = (
+            cust_partial
+            if partial_delivery_policy == "customer_rule"
+            else (False if enforce_full_shipments else cust_partial)
+        )
         shipment_rows.append(
             {
                 "shipment_id": sid,
@@ -869,6 +917,7 @@ def load_data2_excel_tables(
         "material_plan_updates": updates_df,
         "changeover_cost_table": chg_cost_df,
         "cost_parameters": cost_params_dict,
+        "partial_delivery_policy": partial_delivery_policy,
     }
 
 

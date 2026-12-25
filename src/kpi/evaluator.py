@@ -452,6 +452,7 @@ def evaluate_schedule(
                 "effective_assembly_due_day": eff_due_raw,
                 "projected_completion_day": comp_day,
                 "partial_allowed": is_part,
+                "evaluation_unit": str(getattr(r_sh, "evaluation_unit", "shipment_id")),
                 "delivered_on_time": delivered_ot,
                 "on_time_units": ot_units,
                 "late_or_unfilled_units": short_on_time,
@@ -765,10 +766,17 @@ def evaluate_schedule(
         vol_sum = sum(starts_by_ild.get(k, 0) + base_ild.get(k, 0) for k in all_keys)
         ssi_pct = round(100.0 * (1.0 - abs_diff / vol_sum), 2) if vol_sum > 0 else 100.0
 
+    weekly_ref = evaluate_weekly_plan_adherence(
+        schedule_df=sched_df,
+        production_plan_df=bundle.production_plan,
+        horizon_days=H,
+    )
+
     kpi_summary: dict[str, float | int | str] = {
         "Scenario": result.scenario_name,
         "Short_Code": result.short_code,
         "Arrival_Policy": result.arrival_mode.upper(),
+        "Evaluation_Policy": str(getattr(bundle, "partial_delivery_policy", "strict_shipment")),
         "OTD_Pct": overall_otd_pct,
         "Shipment_OTD_Pct": shipment_count_otd_pct,
         "On_Time_Shipments": on_time_shipments_cnt,
@@ -787,6 +795,10 @@ def evaluate_schedule(
         "Schedule_Stability_Pct": ssi_pct,
         "Solver_Runtime_Sec": result.runtime_sec,
     }
+    if weekly_ref is not None:
+        kpi_summary["Weekly_Target_Attainment_Pct"] = float(weekly_ref["weekly_target_attainment_pct"])
+        kpi_summary["Weekly_Target_Total_Units"] = int(weekly_ref["weekly_target_total_units"])
+        kpi_summary["Weekly_Actual_FG_Units"] = int(weekly_ref["actual_fg_good_units"])
 
     return EvaluationReport(
         scenario_name=result.scenario_name,
@@ -797,6 +809,82 @@ def evaluate_schedule(
         executed_schedule_df=sched_df,
         shipment_fulfillment_df=shipment_fulfillment_df,
     )
+
+
+def evaluate_weekly_plan_adherence(
+    schedule_df: pd.DataFrame,
+    production_plan_df: pd.DataFrame | None,
+    horizon_days: int,
+) -> dict[str, object] | None:
+    """Evaluate how closely a schedule meets ``input_production -> production_plan`` as a weekly reference target.
+
+    Treats ``production_plan`` strictly as an aggregated weekly reference target (NOT a literal SAP
+    shop-floor schedule), computing per-(week, fg_id) planned vs. actual good FG units and overall
+    weekly target attainment (%).
+    """
+    if production_plan_df is None or production_plan_df.empty:
+        return None
+
+    w_col = "week_start_day" if "week_start_day" in production_plan_df.columns else "week_start"
+    target_map: dict[tuple[int, str], int] = {}
+    for r in production_plan_df.itertuples(index=False):
+        fg_id = str(r.fg_id).strip()
+        w_start = int(getattr(r, w_col, 0))
+        if w_start >= horizon_days:
+            continue
+        w_idx = max(0, w_start) // 7
+        qty_t = int(getattr(r, "planned_good_qty", 0))
+        if qty_t > 0:
+            target_map[w_idx, fg_id] = target_map.get((w_idx, fg_id), 0) + qty_t
+
+    if not target_map:
+        return None
+
+    actual_map: dict[tuple[int, str], int] = {}
+    total_actual_fg = 0
+    if not schedule_df.empty:
+        fg_sched = schedule_df[schedule_df["stage"] == "FG"]
+        for r in fg_sched.itertuples(index=False):
+            d_val = int(r.day)
+            if 0 <= d_val < horizon_days:
+                w_idx = d_val // 7
+                fg_id = str(r.item_id)
+                g_val = int(r.good_qty)
+                actual_map[w_idx, fg_id] = actual_map.get((w_idx, fg_id), 0) + g_val
+                total_actual_fg += g_val
+
+    rows = []
+    tot_target = 0
+    tot_attained = 0
+    abs_devs: list[int] = []
+    all_keys = sorted(set(target_map.keys()) | set(actual_map.keys()))
+    for w_idx, fg_id in all_keys:
+        t_q = target_map.get((w_idx, fg_id), 0)
+        a_q = actual_map.get((w_idx, fg_id), 0)
+        tot_target += t_q
+        tot_attained += min(a_q, t_q)
+        if t_q > 0:
+            abs_devs.append(abs(a_q - t_q))
+        rows.append(
+            {
+                "week_idx": w_idx,
+                "week_start_day": w_idx * 7,
+                "fg_id": fg_id,
+                "planned_good_qty": t_q,
+                "actual_good_qty": a_q,
+                "deviation_units": a_q - t_q,
+            }
+        )
+
+    attainment_pct = round(100.0 * tot_attained / tot_target, 2) if tot_target > 0 else 100.0
+    mean_abs_dev = round(sum(abs_devs) / len(abs_devs), 2) if abs_devs else 0.0
+    return {
+        "weekly_target_total_units": int(tot_target),
+        "actual_fg_good_units": int(total_actual_fg),
+        "weekly_target_attainment_pct": attainment_pct,
+        "mean_weekly_abs_deviation_units": mean_abs_dev,
+        "weekly_breakdown_df": pd.DataFrame(rows),
+    }
 
 
 def build_comparison_table(reports: list[EvaluationReport]) -> pd.DataFrame:
